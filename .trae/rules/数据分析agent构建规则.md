@@ -1,7 +1,8 @@
 # 数据分析 Agent 构建规则(通用版)
 
-> 版本:v1.2
-> 适用范围:自然语言驱动的数据分析 Agent,不限定业务领域,覆盖结构化 / 半结构化数据。
+> 版本:v1.3
+> 更新:2026-11-23
+> 适用范围:自然语言驱动的数据分析 Agent,不限定业务领域,覆盖结构化 / 半结构化数据;含 Web 服务、运行归档、领域包与数据库问答。
 > 说明:本文件约束"开发本项目的 AI"(写代码、改架构、审代码时遵守);Agent 运行时的行为由 `prompts.py` 中的系统提示词决定,两者需保持一致。
 
 ## 0. 目标与边界
@@ -36,7 +37,7 @@
 ## 2. 编排框架
 
 1. 使用 LangGraph `StateGraph`,不用无状态函数链替代。
-2. 状态强类型(`TypedDict`),至少含:`question`、`messages`(add_messages)、`data_sources`、`plan`、`code`、`exec_result`、`error_analysis`、`iteration`、`final_answer`。
+2. 状态强类型(`TypedDict`),至少含:`question`、`messages`(add_messages)、`data_sources`、`plan`、`code`、`exec_result`、`error_analysis`、`iteration`、`final_answer`。现有实现另含 `dataset_name`、`next_action`、`plan_approved`、`summary`、`warnings`、`dataset_schema`、`dataset_fingerprint`、`run_id`、`last_run_id`、`deliver_run_id`、`clarify_from`、`chart_files`、`token_used`、`domain_pack`、`domain_selected_metrics`;新增字段必须同步本节。
 3. 必须挂 `checkpointer`(SQLite/Postgres),支持中断、恢复、人工审批。
 4. 节点职责单一,建议:数据发现、计划、代码生成、沙箱执行、反思(校验/重试)、汇总。发现节点可并入计划节点,但读取前必须完成登记。
 5. 锁定 LangGraph 及依赖版本,避免行为漂移。
@@ -44,7 +45,7 @@
 
 ## 3. 数据处理
 
-1. 默认 pandas;数据量超阈值(如 >100 万行或内存告警)时降级 DuckDB/Polars,数据库场景优先 SQL 下推。
+1. 默认 pandas;数据库场景优先 SQL 下推。DuckDB / Polars 降级(>100 万行或内存告警)为可选方案,当前项目未实现,启用前先补依赖与回归。
 2. DataFrame 禁止整体进 prompt,只传 `head(n)`、`describe()`、schema。
 3. 时间列统一转 `datetime`,禁止字符串比较;金额注意精度与舍入。
 4. 中文内容统一 UTF-8,读取时显式声明 `encoding`;无表头文件按位置命名 `col_1..col_n`。
@@ -84,6 +85,7 @@
 7. 注释中禁止出现真实数据(手机号、身份证、姓名、密钥),举例用占位符。
 8. 生成脚本额外要求:开头注释块写明输入文件与编码、关键列假设、输出路径、复现方式;注释密度 ≤30%;docstring ≤5 行;脚本可独立运行。
 9. 图表代码与计算代码解耦,图表统一输出到 `outputs/`。
+10. 存量豁免:2026-11-23 之前已存在的注释与 docstring 不强制回填英文标点、`Args` 格式;本规则之后新增或重写的函数必须遵守本节第 1–2 条。
 
 ## 8. 错误处理与重试
 
@@ -145,17 +147,30 @@
 2. PII 进入分析前识别并提示脱敏。
 3. 审计日志保留数据访问与执行记录。
 
-## 17. 推荐技术栈
+## 17. Web 服务、归档与领域包
+
+1. Web 层用 FastAPI + SSE(`web/app.py`、`web/run.py`),单 worker 运行;进度、SQL、审批等事件走 SSE,不在请求线程里同步跑完整分析。
+2. Web 层不得绕过沙箱与工具边界:上传文件先落 `data/`,数据库连接只经 `db_connections`,审批只经 `approval_policy`,不在路由里直接 `exec` 或拼 SQL 执行。
+3. 每次分析归档到 `outputs/runs/<run_id>/`(至少含 query、result.csv、report.html、charts/、trace),并写 `outputs/index.jsonl`;`archive.py` 是唯一归档入口。
+4. 复用历史运行(生成报告 / 导出)用 `last_run_id` / `deliver_run_id`,禁止为同一结果重跑分析。
+5. 领域知识放 `domains/` 独立包(指标、口径、模板),由 planner 选择后写入 `domain_pack` / `domain_selected_metrics`;通用节点不得硬编码某个领域的指标。
+6. 数据库问答:连接元数据与凭据分离(`outputs/databases.jsonl` / `outputs/db_credentials.json`,权限 600);SQL 必须只读、经 `db_guard` 校验并带行数上限;口径存 `db_semantics.py` / `db_glossary.py`;每次查询审计到 `outputs/db_queries.jsonl`。
+7. 会话与运行记录只存白名单字段,密码、token、凭据不得进入 CSV、trace、报告、SSE 或 LLM 上下文。
+
+## 18. 推荐技术栈
 
 | 层次 | 推荐 |
 |---|---|
 | 编排 | LangGraph(StateGraph + checkpointer + interrupt) |
+| Web | FastAPI + SSE |
+| 数据库 | MySQL(只读下推,`pymysql`) |
 | 可观测 | 自建 trace.py,或 LangSmith / Langfuse |
 | 沙箱 | Docker / E2B,唯一执行入口 |
-| 数据处理 | pandas 为主,DuckDB / Polars 降级 |
+| 数据处理 | pandas 为主,DuckDB / Polars 降级(可选,当前未实现) |
 | 可视化 | Matplotlib / Plotly |
 | LLM | 按代码生成能力选型 |
 
 > 变更记录:
 > - v1.1:§7 重写为代码风格与注释规则,新增参数 docstring、行内注释、魔法数字等要求。
 > - v1.2:合并重复表述(§1.2/§2/§7/§12),修正追踪要求为"自建 trace 或 LangSmith 二选一",§2 允许发现节点并入计划节点,压缩附录;全文由 294 行降至约 160 行。
+> - v1.3:新增 §17 Web 服务/运行归档/领域包/数据库问答;§2 补全现有状态字段;§3 将 DuckDB/Polars 标为可选未实现;§7 增加存量豁免;原 §17 技术栈顺延为 §18 并补 FastAPI / MySQL。
