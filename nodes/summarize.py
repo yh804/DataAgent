@@ -63,16 +63,18 @@ from validate import validate_report, validate_result
 from common import *
 from archive import *
 
+# 对外导出:summarize 节点从「校验 → 汇总 → 归档 → 渲染」的完整能力入口。
+# 命名带下划线的是内部工具函数,仅为测试 / 复用而导出,业务侧只需 summarize_node。
 __all__ = [
-    "_summary_enabled",
-    "_extract_explanation",
-    "_legacy_answer",
-    "_template_summary",
-    "_template_followups",
-    "_normalize_followups",
-    "_call_summary",
-    "_summarize_impl",
-    "summarize_node",
+    "_summary_enabled",     # 读取 SUMMARY_ENABLED 开关:只决定是否调 LLM,false 时改走模板
+    "_extract_explanation", # 从最近一条 [code_analyst] 消息里取出「分析思路」文本
+    "_legacy_answer",       # 旧格式答案(分析思路 + 原始输出 + 图表清单),关闭汇总时对外输出
+    "_template_summary",    # LLM 汇总失败时的模板降级,保证 final_answer / report.md 有内容
+    "_template_followups",  # 按 schema 与发现生成最多 3 条模板追问,用于补足 LLM 推荐
+    "_normalize_followups", # 清洗 followups:去重 / 截断到 3 条 / 不足时用模板补足
+    "_call_summary",        # 调一次 LLM 生成 ReportSummary 并规范 followups,返回可序列化 dict
+    "_summarize_impl",      # 节点实现主体:校验 → 汇总 → 归档 → 渲染 → 组装状态更新
+    "summarize_node",       # LangGraph 节点入口,整体包 try/except 兜底,保证 final_answer 不为空
 ]
 
 def _summary_enabled() -> bool:

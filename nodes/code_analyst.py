@@ -79,7 +79,7 @@ def _describe_dataset_error(dataset_name: str, exc: Exception) -> str:
         UnicodeDecodeError 是 ValueError 的子类,必须先于 ValueError 判断,
         否则编码错误会被误归为「格式不支持」。
     """
-    detail = f"{type(exc).__name__}: {exc}"
+    detail = f"{type(exc).__name__}: {exc}"  
     if isinstance(exc, FileNotFoundError):
         root = "文件不存在或未登记"
         fix = "确认文件已放入当前数据目录,且文件名拼写与问题中一致后重试"
@@ -126,7 +126,7 @@ def code_analyst_node(state: AgentState, config: RunnableConfig = None) -> dict:
     """
     action = state.get("next_action", "clarify")
 
-    if action == "deliver":
+    if action == "deliver": 
         # 交付分支:planner 已把归档访问路径写进 final_answer,这里原样回显。
         # 不调用 LLM、不写 run_id、不执行任何代码,因此不会产生新的运行记录。
         return {"final_answer": state.get("final_answer") or "已基于上一轮运行生成,未重新执行代码。"}
@@ -433,8 +433,3 @@ def route_after_code_analyst(state: AgentState) -> str:
     if state.get("iteration", 0) >= 3:
         return "end"
     return "retry"
-
-
-# ---------- 汇总节点：结论质量与可复现 ----------
-
-

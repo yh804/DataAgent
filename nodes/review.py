@@ -113,10 +113,10 @@ def review_plan_node(state: AgentState, config: RunnableConfig = None) -> dict:
         代码生成与沙箱执行仍然全部收敛在 code_analyst 中。
     """
     # discover / clarify 没有可审批的分析计划,直接放行,避免无意义打断
-    if state.get("next_action") != "analyze":   
+    if state.get("next_action") != "analyze":   # 只有analyze需要审批
         return {"plan_approved": True}  
 
-    configurable = (config or {}).get("configurable", {}) or {}
+    configurable = (config or {}).get("configurable", {}) or {}  # 从config中提取configurable字段,默认为空字典
     if configurable.get("auto_approve"):
         # auto_approve 由 run_agent 通过 config 传入：单测 / 批量脚本免人工等待
         return {"plan_approved": True}
@@ -189,6 +189,6 @@ def route_after_review(state: AgentState) -> str:
                    交给 code_analyst 按 next_action 分派;
         "end"：用户取消或审批输入非法,直接到 END,不执行任何代码。
     """
-    return "analyze" if state.get("plan_approved") else "end"
+    return "analyze" if state.get("plan_approved") else "end"   # plan_approved：人工审核结果
 
 

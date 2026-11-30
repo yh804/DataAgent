@@ -100,20 +100,20 @@ def build_graph():
     # 审批结果决定是否进入分析：reject / 非法输入直接结束,不执行代码
     graph.add_conditional_edges(
         "review_plan",
-        route_after_review,
+        route_after_review,     #返回 analyze 或 end 根据 plan_approved，条件路由
         {"analyze": "code_analyst", "end": END},
     )
     # 分析后按执行结果路由：成功进入汇总,失败自环重试(≤3 次),其余直接结束
     graph.add_conditional_edges(
         "code_analyst",
-        route_after_code_analyst,
+        route_after_code_analyst,   #返回 retry 或 summarize 或 end 根据 next_action，条件路由
         {"retry": "code_analyst", "summarize": "summarize", "end": END},
     )
     # 汇总完成后结束本轮(汇总节点自身负责兜底,不会把 final_answer 留空)
     graph.add_edge("summarize", END)
     # checkpointer 装配(默认 SQLite,可降级 memory;规则 2.3 要求持久化)
     checkpointer = build_checkpointer()
-    return graph.compile(checkpointer=checkpointer)
+    return graph.compile(checkpointer=checkpointer)     # 编译图,挂载 checkpointer 
 
 
 # 进程级图缓存：checkpointer 挂在编译后的图上,若每次 run_agent 都重新 build_graph,

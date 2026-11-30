@@ -45,17 +45,17 @@ def build_checkpointer():
     """
     backend = os.getenv("CHECKPOINT_BACKEND", "sqlite").strip().lower()
 
-    if backend == "memory":
+    if backend == "memory": # 内存后端
         # 显式选择内存后端:测试 / 一次性脚本场景,不产生磁盘文件
-        from langgraph.checkpoint.memory import MemorySaver
+        from langgraph.checkpoint.memory import MemorySaver # 惰性导入，后端依赖项
 
-        return MemorySaver()
+        return MemorySaver()     # 内存后端实例化
 
-    if backend != "sqlite":
+    if backend != "sqlite": # SQLite 后端
         _warn(f"未知 CHECKPOINT_BACKEND={backend!r}(可选 sqlite / memory)")
 
     try:
-        from langgraph.checkpoint.sqlite import SqliteSaver
+        from langgraph.checkpoint.sqlite import SqliteSaver # 惰性导入，后端依赖项
     except ImportError:
         _warn("未安装 langgraph-checkpoint-sqlite(pip install -r requirements.txt)")
         from langgraph.checkpoint.memory import MemorySaver

@@ -247,6 +247,7 @@ def _extract_question(state: AgentState) -> str:
         若无则倒序遍历 messages 找最后一条 HumanMessage 的 content。
         若两者都缺失,返回空字符串。
     """
+    #   查看state中是否有question字段，没有就从messages中提取最后一条HumanMessage的content
     question = state.get("question") or ""
     for msg in reversed(state.get("messages", [])):
         if isinstance(msg, HumanMessage):
