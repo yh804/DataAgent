@@ -21,7 +21,7 @@
 
 1. 跑测试：`.venv\Scripts\python.exe -m pytest -q`，要求全部通过。
 2. 跑冒烟：`.venv\Scripts\python.exe scripts\smoke.py`，要求全绿。
-3. 跑评测：`.venv\Scripts\python.exe eval\run_eval.py`，要求 8/8 PASS。
+3. 跑评测：`.venv\Scripts\python.exe eval\run_eval.py`，共 9 条，要求 9/9 PASS。
 4. 对照 `.trae/rules/数据分析agent构建规则.md` §1.1 的八条红线逐条检查本次改动（清单以规则为准，此处不复述）。
 5. 检查本次新增/修改的函数是否有 docstring（Args 逐参数说明）与必要的行内注释。
 6. 按固定格式输出报告：

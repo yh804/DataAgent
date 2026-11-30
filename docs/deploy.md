@@ -29,6 +29,8 @@ python web/run.py         # http://127.0.0.1:8000
 
 ## VPS / 云主机(Docker Compose)
 
+> 需要自行提供项目根目录 Dockerfile;以下 compose 片段仅示例如何挂载 Docker socket 起服务,不构成一键部署。
+
 沙箱依赖宿主机的 Docker,容器内必须挂载 Docker socket:
 
 ```yaml

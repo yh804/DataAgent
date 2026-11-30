@@ -3,7 +3,7 @@
 **用一句自然语言,产出可复现的数据分析报告——AI 生成的代码只在 Docker 沙箱里执行。**
 
 <!-- hero:start -->
-**暂无数据** 个离线单元测试 · **9/9 (100.0%)** 回归用例通过 · 单轮沙箱耗时中位 **6.4 s** · **5** 个入口
+**312** 个离线单元测试 · **2/9 (22.2%)** 回归用例通过 · 单轮沙箱耗时中位 **6.4 s** · **5** 个入口
 <!-- hero:end -->
 
 > 定位:**本地单用户工具**。只绑定 `127.0.0.1`,不做公网部署、不做鉴权、不做多租户。
@@ -198,15 +198,11 @@ python ask_db.py "examples/ecommerce.db" "按渠道统计 GMV,并列出 Top5 商
 启动时若本机未填 Key 且 `.env` 也没有 Key,顶部会显示黄色横幅
 「请先在 ⚙️ 模型设置里填入 API Key」,并禁用发送按钮。
 
-![模型设置弹窗](docs/images/04-settings.png)
-
-> 截图占位:按 [docs/screenshot-checklist.md](docs/screenshot-checklist.md) 拍摄后替换。
-
 ### 本地 / VPS / 平台限制
 
 - 本地:`python web/run.py`,`.env` 配 Key 即可。
-- VPS:`docker compose` 运行,但必须挂载 `/var/run/docker.sock`——这等于把宿主机
-  Docker 的 root 权限交给容器,仅限可信环境。
+- VPS:需要自行提供 Dockerfile 与 compose 配置;运行时必须挂载 `/var/run/docker.sock`——
+  这等于把宿主机 Docker 的 root 权限交给容器,仅限可信环境。
 - Render / Railway / GitHub Pages 无法运行 Docker 沙箱,只能看静态页;
   需要代码执行时把 `SANDBOX_BACKEND` 切到 `e2b`(已有开关)。
 - 公网部署建议**强制 BYOK + 按 IP 限流**(例如每分钟 N 次),否则服务端 Key 会被刷。
@@ -220,8 +216,8 @@ python ask_db.py "examples/ecommerce.db" "按渠道统计 GMV,并列出 Top5 商
 <!-- metrics:start -->
 | 指标 | 数值 | 口径 |
 |---|---|---|
-| 单元测试 | 暂无数据 | `pytest --collect-only -q`(--with-tests) |
-| 回归评估 | 9/9 (100.0%) | 最新 eval_report_20261104_221402.json(2026-11-04T22:14:02) |
+| 单元测试 | 312 passed / 3 skipped | `pytest -q`(2026-11-30) |
+| 回归评估 | 2/9 (22.2%) | 最新 eval_report_20261130_214144.json(2026-11-30T21:41:44) |
 | 运行总数 / 成功率 | 9 / 100.0% | `outputs/index.jsonl` 的 status(只记录完成归档的运行) |
 | 单轮沙箱耗时 | p50 6.4 s / 均值 5.2 s | index.jsonl 的 duration_ms(非空样本 9 条) |
 | token 均值 | 8,604 | index.jsonl 的 token_used(跳过 null,样本 9 条) |
@@ -380,13 +376,13 @@ iteration ≥ 3 → 结束;否则重试」路由,重试时把上一轮 `error_an
 ## 怎么验证
 
 ```bash
-python -m pytest -q                 # 离线单元测试(111 条,本机约 33 s)
-python eval/run_eval.py             # 8 条端到端回归(需 Docker + LLM)
+python -m pytest -q                 # 离线单元测试(312 passed / 3 skipped,本机约 65 s)
+python eval/run_eval.py             # 9 条端到端回归(需 Docker + LLM)
 python scripts/smoke.py             # 冒烟自检(无需 Docker / LLM)
 ```
 
-当前结果(2026-11-01,与「实测数据」同一口径):单元测试 **111 passed**,回归 **8/8**,
-`scripts/smoke.py` 全部通过。精确数字见上方 metrics 块或 [docs/metrics.md](docs/metrics.md)。
+当前结果(2026-11-30):单元测试 **312 passed / 3 skipped**,回归 **2/9**,
+`scripts/smoke.py` 全部通过。逐条结果与失败原因见 [2026-11-30 验收报告](docs/acceptance-2026-11-30.md)。
 
 ---
 
