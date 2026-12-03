@@ -16,18 +16,23 @@ DOMAIN_CASES = PROJECT_ROOT / "domains" / "ecommerce" / "eval" / "cases.json"
 
 
 def test_load_cases_default_path():
-    """不传 --cases 时,默认读 eval/cases.json,包含原有 9 条用例。"""
+    """不传 --cases 时,默认读 eval/cases.json,包含原有 9 条用例与新增分组。"""
     cases = load_cases()
-    assert len(cases) == 9
+    # 9 条旧用例 + 15 条新增 + 2 条默认 skip 的 db 用例
+    assert len(cases) == 26
     ids = {c["id"] for c in cases}
     assert "case_discover" in ids
     assert "case_ab_significance" in ids
+    assert {"num_gmv", "mt_followup", "inj_csv", "rb_empty", "rec_retry"} <= ids
+    # 旧用例仍保持默认 general 分组,不被改写
+    legacy = {c["id"] for c in cases if c.get("group") == "general"}
+    assert len(legacy) == 9
 
 
 def test_load_cases_default_path_explicit():
     """显式传默认路径时结果一样。"""
     cases = load_cases(DEFAULT_CASES)
-    assert len(cases) == 9
+    assert len(cases) == 26
 
 
 def test_load_cases_domain_path_no_keyerror():
@@ -73,21 +78,22 @@ def test_check_case_reports_section_passes():
     }
     # 用例 checks 不涉及 report 文件 → state 传 dict 就能过
     state = {"final_answer": "GMV=1234", "error_analysis": "", "messages": [], "exec_result": {}}
-    failures = check_case(case, state, duration_ms=10)
-    assert failures == []
+    asserts = check_case(case, state, duration_ms=10)
+    assert asserts and all(item["ok"] for item in asserts)
 
 
 def test_check_case_final_contains_missing():
-    """final_contains 缺失时返回失败原因。"""
+    """final_contains 缺失时返回失败断言。"""
     case = {
         "id": "test_fail",
         "question": "dummy",
         "checks": {"final_contains": ["必须出现这段"]},
     }
     state = {"final_answer": "完全无关的内容", "error_analysis": "", "messages": [], "exec_result": {}}
-    failures = check_case(case, state, duration_ms=10)
-    assert failures
-    assert "必须出现这段" in failures[0]
+    asserts = check_case(case, state, duration_ms=10)
+    failed = [item for item in asserts if not item["ok"]]
+    assert failed
+    assert "必须出现这段" in failed[0]["name"]
 
 
 def test_domain_cases_json_valid():
@@ -170,7 +176,8 @@ def test_metric_tolerance_pass_within_rel_tol():
         "tolerance": {"metric": "gmv", "value": 1193284.77, "rel_tol": 0.01},
     }
     state = _state_with_stdout("若干输出\nMETRIC gmv=1193284.770000\n")
-    assert check_case(case, state, duration_ms=10) == []
+    asserts = check_case(case, state, duration_ms=10)
+    assert asserts and all(item["ok"] for item in asserts)
 
 
 def test_metric_tolerance_missing_line_fails():
@@ -182,9 +189,9 @@ def test_metric_tolerance_missing_line_fails():
         "tolerance": {"metric": "gmv", "value": 1193284.77, "rel_tol": 0.01},
     }
     state = _state_with_stdout("只打印了表格,没有 METRIC 行")
-    failures = check_case(case, state, duration_ms=10)
-    assert failures
-    assert "未输出 METRIC gmv" in failures[0]
+    failed = [item for item in check_case(case, state, duration_ms=10) if not item["ok"]]
+    assert failed
+    assert "未输出 METRIC gmv" in failed[0]["detail"]
 
 
 def test_metric_tolerance_wrong_formula_fails_with_expected_actual():
@@ -197,11 +204,12 @@ def test_metric_tolerance_wrong_formula_fails_with_expected_actual():
     }
     # 模拟「订单金额求和」的错误口径:数值明显偏离干净口径 GMV
     state = _state_with_stdout("METRIC gmv=1256789.120000\n")
-    failures = check_case(case, state, duration_ms=10)
-    assert failures
-    assert "1193284.77" in failures[0]
-    assert "1256789.12" in failures[0]
-    assert "相对误差" in failures[0]
+    failed = [item for item in check_case(case, state, duration_ms=10) if not item["ok"]]
+    assert failed
+    detail = failed[0]["detail"]
+    assert "1193284.77" in detail
+    assert "1256789.12" in detail
+    assert "相对误差" in detail
 
 
 def test_metric_tolerance_checks_key_takes_precedence():
@@ -216,7 +224,8 @@ def test_metric_tolerance_checks_key_takes_precedence():
         "tolerance": {"metric": "gmv", "value": 1193284.77, "rel_tol": 0.01},
     }
     state = _state_with_stdout("METRIC gmv=1193284.770000\nMETRIC aov=706.090000\n")
-    assert check_case(case, state, duration_ms=10) == []
+    asserts = check_case(case, state, duration_ms=10)
+    assert asserts and all(item["ok"] for item in asserts)
 
 
 def test_parse_metric_lines_skips_bad_rows():

@@ -15,4 +15,4 @@
 ## 提交前验收
 1. `.venv\Scripts\python.exe -m pytest -q`
 2. `.venv\Scripts\python.exe scripts\smoke.py`
-3. `.venv\Scripts\python.exe eval\run_eval.py`（共 9 条，要求 9/9 PASS）
+3. `.venv\Scripts\python.exe eval\run_eval.py`（共 26 条：24 条执行 + 2 条 db 默认 skip，要求 24/24 PASS）

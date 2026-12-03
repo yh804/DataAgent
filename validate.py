@@ -124,7 +124,8 @@ def validate_result(exec_result: dict, schema_info: dict | None) -> list[str]:
         c) stdout 行数类数字超过数据总行数 1.5 倍;
         d) 结果全为 NaN / 空。
     """
-    warnings: list[str] = []
+    # 沙箱产物白名单 / 配额丢弃原因必须进入报告,不得在校验阶段丢失
+    warnings: list[str] = [str(item) for item in (exec_result.get("warnings") or [])]
     stdout = str(exec_result.get("stdout") or "")
 
     # a) 成功但没有任何输出:大概率是 LLM 忘了 print,结论无从溯源

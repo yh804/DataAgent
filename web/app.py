@@ -25,6 +25,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
@@ -55,6 +56,7 @@ from pydantic import BaseModel  # noqa: E402
 from starlette.concurrency import run_in_threadpool  # noqa: E402
 
 from tools import describe_dataset  # noqa: E402
+from sandbox import cleanup_stale_staging  # noqa: E402
 import ask_db  # noqa: E402
 import db_connections  # noqa: E402
 import db_glossary  # noqa: E402
@@ -175,7 +177,26 @@ _DB_QUERY_IDS: dict[str, str] = {}
 # CSV 文件名里的标签只保留中英文、数字、下划线与连字符,避免路径问题
 _DB_LABEL_RE = re.compile(r"[^0-9A-Za-z\u4e00-\u9fff_-]+")
 
-app = FastAPI(title="数据分析 Agent", docs_url=None, redoc_url=None)
+@asynccontextmanager
+async def _app_lifespan(app: FastAPI):
+    """Web 启动时清理过期 staging,应用关闭时不做额外操作。
+
+    Args:
+        app: FastAPI 应用实例(框架注入,本函数不读取其字段)。
+
+    Returns:
+        异步生命周期生成器,由 FastAPI 在启动与关闭阶段驱动。
+    """
+    cleanup_stale_staging()
+    yield
+
+
+app = FastAPI(
+    title="数据分析 Agent",
+    docs_url=None,
+    redoc_url=None,
+    lifespan=_app_lifespan,
+)
 
 
 # ---------- 请求模型 ----------

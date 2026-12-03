@@ -27,3 +27,4 @@ data/processed/*.csv
 !data/processed/demo_sales.csv
 !data/processed/demo_users_pii.csv
 !data/processed/测试数据.csv
+!data/processed/ab_data.csv

@@ -476,7 +476,7 @@ function renderAttachMenu(list) {
   menu.appendChild(el("div", "attach-menu-divider", ""));
   menu.appendChild(el("div", "attach-menu-caption", "已有数据集"));
   if (!list.length) {
-    menu.appendChild(el("div", "attach-menu-empty", "暂无数据集"));
+    menu.appendChild(el("div", "attach-menu-empty", "还没有数据集"));
     return;
   }
   // 服务端已按 mtime 倒序,这里只取前 8 个,避免菜单过长

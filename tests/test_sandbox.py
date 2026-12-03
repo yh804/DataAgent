@@ -9,18 +9,24 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 import sandbox  # noqa: E402
-from sandbox import _collect_outputs, get_sandbox, make_result  # noqa: E402
+from sandbox import _collect_outputs, _read_captured_output, get_sandbox, make_result  # noqa: E402
 
 
-def test_make_result_truncates_stdout_tail():
-    """stdout 只保留尾部 STDOUT_LIMIT 字,避免大输出撑爆上下文。"""
-    long_stdout = "a" * 3000
-    result = make_result(stdout=long_stdout)
+def test_captured_stdout_keeps_prefix_and_marks_truncation(tmp_path: Path):
+    """stdout 捕获最多读取前 256 KiB,make_result 不做二次截断。"""
+    capture = tmp_path / "stdout.bin"
+    actual_size = sandbox.STDOUT_LIMIT + 100
+    capture.write_bytes(b"a" * actual_size)
 
-    assert len(result["stdout"]) == sandbox.STDOUT_LIMIT
-    # 截断保留尾部:结尾字符必须仍在,开头字符已被丢弃
-    assert result["stdout"].endswith("a")
-    assert result["stdout"] == long_stdout[-sandbox.STDOUT_LIMIT:]
+    stdout = _read_captured_output(capture, sandbox.STDOUT_LIMIT)
+    result = make_result(stdout=stdout)
+
+    prefix, marker = stdout.split("\n[truncated:", 1)
+    assert len(prefix.encode("utf-8")) == sandbox.STDOUT_LIMIT
+    assert prefix == "a" * sandbox.STDOUT_LIMIT
+    assert f"显示前 {sandbox.STDOUT_LIMIT} 字节" in marker
+    assert f"实际 {actual_size} 字节" in marker
+    assert result["stdout"] == stdout
     assert result["exit_status"] == "error"
     assert result["charts"] == []
     assert result["files"] == []

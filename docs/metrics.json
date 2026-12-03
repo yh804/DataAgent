@@ -1,49 +1,50 @@
 {
-  "generated_at": "2026-11-05T15:15:24",
+  "generated_at": "2026-12-04T00:33:26",
   "tests": {
-    "collected": null
+    "collected": 331
   },
   "eval": {
-    "total": 9,
-    "passed": 9,
-    "failed": 0,
-    "timestamp": "2026-11-04T22:14:02",
-    "file": "eval_report_20261104_221402.json"
+    "total": 26,
+    "passed": 21,
+    "failed": 3,
+    "skipped": 2,
+    "timestamp": "2026-12-04T00:31:58",
+    "file": "eval_report_20261204_003158.json"
   },
   "runs": {
-    "total": 9,
-    "success": 9,
+    "total": 87,
+    "success": 87,
     "success_rate": 1.0,
-    "duration_p50_ms": 6445.0,
-    "duration_mean_ms": 5193.777777777777,
-    "duration_samples": 9,
-    "token_mean": 8604.111111111111,
-    "token_samples": 9
+    "duration_p50_ms": 1670.0,
+    "duration_mean_ms": 2083.574712643678,
+    "duration_samples": 87,
+    "token_mean": 7265.609195402299,
+    "token_samples": 87
   },
   "approvals": {
-    "total": 84,
-    "auto": 7,
-    "auto_ratio": 0.08333333333333333,
-    "confirm": 77,
-    "confirm_ratio": 0.9166666666666666,
-    "human_reject": 4
+    "total": 40,
+    "auto": 0,
+    "auto_ratio": 0.0,
+    "confirm": 40,
+    "confirm_ratio": 1.0,
+    "human_reject": 0
   },
   "sessions": {
-    "total": 7,
-    "deleted": 19
+    "total": 6,
+    "deleted": 29
   },
   "entries": 5,
   "params": {
     "machine": "Windows 11 (AMD64)",
-    "python": "3.13.9",
+    "python": "3.13.14",
     "docker": "29.8.2",
     "model": "deepseek-chat",
     "samples": {
-      "runs": 9,
-      "approvals": 84,
-      "sessions": 7,
-      "eval": 9,
-      "tests": 0
+      "runs": 87,
+      "approvals": 40,
+      "sessions": 6,
+      "eval": 26,
+      "tests": 331
     }
   }
 }

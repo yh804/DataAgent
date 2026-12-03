@@ -5,7 +5,7 @@
     2. auto 占比、confirm 占比、人工拒绝计数;
     3. 会话数与已删除会话去重计数;
     4. 最新 eval 报告按文件名选取;
-    5. 坏行跳过、缺文件时输出"暂无数据"且退出码 0;
+    5. 坏行跳过、缺文件时输出"—"且退出码 0;
     6. README 标记替换只改 start / end 之间的内容,其余文本不动。
 """
 
@@ -79,7 +79,9 @@ def _build_outputs(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
     (eval_dir / "eval_report_20261101_120000.json").write_text(
-        json.dumps({"timestamp": "2026-11-01T12:00:00", "total": 8, "passed": 8, "failed": 0}),
+        json.dumps(
+            {"timestamp": "2026-11-01T12:00:00", "total": 10, "passed": 9, "failed": 1, "skipped": 0}
+        ),
         encoding="utf-8",
     )
     return outputs
@@ -111,9 +113,10 @@ def test_statistics_are_exact(metrics_mod, tmp_path):
     assert metrics["sessions"]["total"] == 2  # t1 两条记录去重
     assert metrics["sessions"]["deleted"] == 1
 
-    assert metrics["eval"]["total"] == 8
-    assert metrics["eval"]["passed"] == 8
-    assert metrics["eval"]["failed"] == 0
+    assert metrics["eval"]["total"] == 10
+    assert metrics["eval"]["passed"] == 9
+    assert metrics["eval"]["failed"] == 1
+    assert metrics["eval"]["skipped"] == 0
     assert metrics["eval"]["file"] == "eval_report_20261101_120000.json"
 
 
@@ -135,13 +138,15 @@ def test_bad_lines_are_skipped(metrics_mod, tmp_path):
 
 
 def test_missing_files_render_no_data_and_exit_zero(metrics_mod, tmp_path, monkeypatch):
-    """新 clone 没有 outputs/:指标为 None,文档写"暂无数据",退出码 0。"""
+    """新 clone 没有 outputs/:指标为 None,文档写"—",退出码 0。"""
     outputs = tmp_path / "outputs"
     outputs.mkdir()
     docs = tmp_path / "docs"
     monkeypatch.setattr(metrics_mod, "OUTPUTS_DIR", outputs)
     monkeypatch.setattr(metrics_mod, "DOCS_DIR", docs)
     monkeypatch.setattr(metrics_mod, "README_PATH", tmp_path / "README.md")
+    # 打桩避免在单测里真跑 pytest --collect-only(保持离线与快速)
+    monkeypatch.setattr(metrics_mod, "collect_test_count", lambda: None)
 
     metrics = metrics_mod.compute_metrics(outputs)
     assert metrics["runs"]["total"] == 0
@@ -153,12 +158,12 @@ def test_missing_files_render_no_data_and_exit_zero(metrics_mod, tmp_path, monke
     assert metrics["eval"] is None
 
     markdown = metrics_mod.render_metrics_md(metrics)
-    assert "暂无数据" in markdown
+    assert "—" in markdown
 
     assert metrics_mod.main(["--no-readme"]) == 0
     assert (docs / "metrics.json").is_file()
     assert (docs / "metrics.md").is_file()
-    assert "暂无数据" in (docs / "metrics.md").read_text(encoding="utf-8")
+    assert "—" in (docs / "metrics.md").read_text(encoding="utf-8")
 
 
 def test_readme_marker_replacement_only_touches_middle(metrics_mod, tmp_path):
@@ -193,7 +198,7 @@ def test_readme_marker_replacement_only_touches_middle(metrics_mod, tmp_path):
     assert updated.startswith(prefix)
     assert suffix in updated
     assert "旧指标" not in updated and "旧数字" not in updated
-    assert "8/8" in updated
+    assert "9/10" in updated
 
 
 def test_marks_missing_do_not_rewrite_readme(metrics_mod, tmp_path):
@@ -212,6 +217,6 @@ def test_hero_contains_four_numbers(metrics_mod, tmp_path):
     metrics = metrics_mod.compute_metrics(_build_outputs(tmp_path), tests_collected=110)
     hero = metrics_mod.render_hero(metrics)
     assert "110" in hero
-    assert "8/8" in hero
+    assert "9/10" in hero
     assert "0.2 s" in hero  # p50=250ms
     assert f"{metrics['entries']}" in hero

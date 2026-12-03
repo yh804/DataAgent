@@ -54,6 +54,7 @@ from state import AgentState
 
 # 工具白名单：发现数据源 / schema 摘要 / 沙箱执行 / 数据指纹
 from tools import describe_dataset, execute_code, fingerprint_text, list_datasets
+from sandbox import cleanup_stale_staging
 
 # 结果 sanity check：只报警告不阻断,警告写入 state["warnings"]
 from validate import validate_report, validate_result
@@ -373,6 +374,8 @@ def run_agent(
             run_agent("测试数据.csv 的收入均值", thread_id=tid, auto_approve=True)
             run_agent("那对照组呢", thread_id=tid, continue_session=True, auto_approve=True)
     """
+    # 每轮运行先清理中断残留的过期 staging; fresh 产物不受影响
+    cleanup_stale_staging()
     if not thread_id:
         # 全新会话：随机 thread_id 保证不与其他会话冲突
         thread_id = uuid.uuid4().hex

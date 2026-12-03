@@ -407,16 +407,29 @@ def _summarize_impl(state: AgentState, config: RunnableConfig) -> dict:
         "stdout": stdout,
         "stderr": str(exec_result.get("stderr") or ""),
     }
-    # ---------- 4.5 结果表 CSV:沙箱把真实 DataFrame 写到 /outputs/result.csv,
-    # 这里把它移进归档目录;只是附加产物,失败只记 warning ----------
-    result_csv_path = OUTPUT_DIR / "result.csv"
+    # ---------- 4.5 只归档本次 staging 中的 result.csv,绝不误收历史同名文件 ----------
+    result_csv_path: Path | None = None
+    for item in exec_result.get("files") or []:
+        relative = Path(str(item))
+        if (
+            len(relative.parts) == 3
+            and relative.parts[0] == "_staging"
+            and relative.name == "result.csv"
+        ):
+            result_csv_path = OUTPUT_DIR / relative
+            break
     run["result_csv"] = False
-    if result_csv_path.is_file():
+    if result_csv_path is not None and result_csv_path.is_file():
         try:
             target_dir = RUNS_DIR / run_id
             target_dir.mkdir(parents=True, exist_ok=True)
             shutil.move(str(result_csv_path), str(target_dir / "result.csv"))
             run["result_csv"] = True
+            # 图表与结果表都移走后清理空目录;有其他产物时保留并等待过期清理
+            try:
+                result_csv_path.parent.rmdir()
+            except OSError:
+                pass
         except OSError as exc:
             warnings.append(f"结果表归档失败: {type(exc).__name__}: {exc}")
 

@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import base64
+import logging
 import os
 import shutil
 import subprocess
@@ -41,10 +42,22 @@ def get_data_dir() -> Path:
 SANDBOX_BACKEND = os.getenv("SANDBOX_BACKEND", "docker").strip().lower()
 SANDBOX_IMAGE = os.getenv("SANDBOX_IMAGE", "data-agent-sandbox:py311")
 SANDBOX_TIMEOUT = int(os.getenv("SANDBOX_TIMEOUT", "30"))
-# stdout 只保留尾部,避免大输出撑爆 LLM 上下文
-STDOUT_LIMIT = 2000
-# 图表类产物后缀,用于从 outputs 目录中区分 charts 与普通 files
-CHART_SUFFIXES = {".png", ".jpg", ".jpeg", ".svg", ".html", ".pdf"}
+# 容器输出按字节截断,避免大输出撑爆内存与 LLM 上下文
+STDOUT_LIMIT = 256 * 1024
+STDERR_LIMIT = 64 * 1024
+# 产物白名单与配额:后缀、文件数、单文件与总字节数同时生效
+ALLOWED_OUTPUT_SUFFIXES = {
+    ".png", ".jpg", ".jpeg", ".svg", ".html", ".csv", ".json", ".md", ".txt", ".xlsx",
+}
+MAX_OUTPUT_FILES = 30
+MAX_OUTPUT_FILE_BYTES = 20 * 1024 * 1024
+MAX_OUTPUT_TOTAL_BYTES = 100 * 1024 * 1024
+# 图表类产物后缀,用于从本次白名单产物中区分 charts 与普通 files
+CHART_SUFFIXES = {".png", ".jpg", ".jpeg", ".svg", ".html"}
+STAGING_DIR_NAME = "_staging"
+DEFAULT_STAGING_MAX_AGE_SECONDS = 3600
+
+logger = logging.getLogger(__name__)
 
 # 容器内的固定挂载点约定：代码文件 /code.py,数据 /data,产物 /outputs
 _CONTAINER_CODE_PATH = "/code.py"
@@ -61,24 +74,25 @@ def make_result(
     files: list[str] | None = None,
     duration_ms: int = 0,
     exit_status: str = "error",
+    warnings: list[str] | None = None,
 ) -> dict:
-    """统一构造结构化执行结果,保证所有后端、所有分支返回同构字典。
+    """统一构造结构化执行结果,输出截断由后端在读取边界完成。
 
-    参数：
-        stdout: AI 代码在沙箱内的标准输出文本(如 print 的结果)。
-        stderr: AI 代码在沙箱内的标准错误文本(异常堆栈等)。
-        return_value: AI 代码的返回值(当前暂未捕获,固定为 None)。
-        charts: 沙箱内生成的图表文件路径列表。
-        files: 沙箱内生成的所有产物文件路径列表(含 charts)。
-        duration_ms: AI 代码从开始执行到结束的耗时(毫秒)。
-        exit_status: 执行状态标识,取值 "success" 或 "error"。
+    Args:
+        stdout: 标准输出文本(最多 256 KiB,超限标记由后端添加)。
+        stderr: 标准错误文本(最多 64 KiB,超限标记由后端添加)。
+        return_value: AI 代码的返回值(当前固定为 None)。
+        charts: 本次图表产物路径列表(相对 outputs/ 的 posix 路径)。
+        files: 本次全部白名单产物路径列表(含 charts)。
+        duration_ms: 执行耗时(毫秒)。
+        exit_status: 执行状态(可选值 "success" 或 "error")。
+        warnings: 产物丢弃或回收警告(默认不加入结果键,保持旧结构兼容)。
 
-    路径约定(写死,所有后端必须遵守)：
-        charts / files 一律为「相对 outputs/ 的 posix 路径」,不带 outputs/ 前缀
-        (如 "chart_xxx.png" 或 "e2b_chart_xxx.png");由 main.py 统一拼 outputs/ 前缀。
+    Returns:
+        结构化执行结果;有警告时额外包含 warnings 键。
     """
-    return {
-        "stdout": stdout[-STDOUT_LIMIT:],
+    result = {
+        "stdout": stdout,
         "stderr": stderr,
         "return_value": return_value,
         "charts": charts or [],
@@ -86,6 +100,9 @@ def make_result(
         "duration_ms": duration_ms,
         "exit_status": exit_status,
     }
+    if warnings:
+        result["warnings"] = warnings
+    return result
 
 
 class Sandbox(ABC):
@@ -121,6 +138,137 @@ def _docker_host_path(path: Path) -> str:
         Linux/macOS 下 str(resolve()) 即为标准绝对路径,无需额外转换。
     """
     return str(Path(path).resolve())
+
+
+def _read_captured_output(path: Path, limit: int) -> str:
+    """读取捕获文件的前 limit 字节,并用原始文件大小标注截断。
+
+    Args:
+        path: stdout 或 stderr 的本地捕获文件路径。
+        limit: 最多读取的字节数(字节,必须非负)。
+
+    Returns:
+        UTF-8 解码文本;超限时尾部附实际字节数与 truncated 标记。
+    """
+    actual_size = path.stat().st_size if path.is_file() else 0
+    with path.open("rb") as handle:
+        data = handle.read(limit)
+    text = data.decode("utf-8", errors="replace")
+    if actual_size > limit:
+        text += f"\n[truncated: 显示前 {limit} 字节，实际 {actual_size} 字节]"
+    return text
+
+
+def _cap_output_text(text: str, limit: int) -> str:
+    """按 UTF-8 字节数截断远端后端已经返回的文本。
+
+    Args:
+        text: 待截断的标准输出或标准错误文本。
+        limit: 最多保留的字节数(字节,必须非负)。
+
+    Returns:
+        截断后的文本;超限时尾部附 truncated 标记。
+    """
+    data = text.encode("utf-8", errors="replace")
+    if len(data) <= limit:
+        return text
+    prefix = data[:limit].decode("utf-8", errors="replace")
+    return f"{prefix}\n[truncated: 显示前 {limit} 字节，实际 {len(data)} 字节]"
+
+
+def _stage_outputs(
+    out_dir: Path,
+    exec_id: str,
+) -> tuple[list[str], list[str], list[str]]:
+    """按白名单与配额把本次顶层文件复制到独立 staging 目录。
+
+    Args:
+        out_dir: 本次沙箱独有的产物目录(只扫描顶层,不递归)。
+        exec_id: 本次执行 ID(uuid4 十六进制,用作 staging 子目录名)。
+
+    Returns:
+        (files, charts, warnings);路径相对 outputs/,目录、软链、隐藏文件、
+        不支持后缀与超配额文件均丢弃并给出原因。
+    """
+    files: list[str] = []
+    charts: list[str] = []
+    warnings: list[str] = []
+    if not out_dir.is_dir():
+        return files, charts, warnings
+
+    staging_dir = OUTPUT_DIR / STAGING_DIR_NAME / exec_id
+    total_bytes = 0
+    for item in sorted(out_dir.iterdir(), key=lambda path: path.name):
+        name = item.name
+        reason = ""
+        if name.startswith("."):
+            reason = "隐藏文件不回收"
+        elif item.is_symlink():
+            reason = "符号链接不回收"
+        elif item.is_dir():
+            reason = "目录不回收"
+        elif not item.is_file():
+            reason = "非常规文件不回收"
+        elif item.suffix.lower() not in ALLOWED_OUTPUT_SUFFIXES:
+            reason = f"后缀 {item.suffix or '(无)'} 不在白名单"
+        elif len(files) >= MAX_OUTPUT_FILES:
+            reason = f"超过单次 {MAX_OUTPUT_FILES} 个文件上限"
+
+        size = 0
+        if not reason:
+            size = item.stat().st_size
+            if size > MAX_OUTPUT_FILE_BYTES:
+                reason = f"单文件超过 {MAX_OUTPUT_FILE_BYTES} 字节上限"
+            elif total_bytes + size > MAX_OUTPUT_TOTAL_BYTES:
+                reason = f"超过产物总量 {MAX_OUTPUT_TOTAL_BYTES} 字节上限"
+        if reason:
+            warnings.append(f"丢弃产物 {name}: {reason}")
+            continue
+
+        staging_dir.mkdir(parents=True, exist_ok=True)
+        destination = staging_dir / name
+        try:
+            shutil.copyfile(item, destination)
+        except OSError as exc:
+            destination.unlink(missing_ok=True)
+            warnings.append(f"丢弃产物 {name}: 复制失败({type(exc).__name__}: {exc})")
+            continue
+
+        relative = destination.relative_to(OUTPUT_DIR).as_posix()
+        files.append(relative)
+        if item.suffix.lower() in CHART_SUFFIXES:
+            charts.append(relative)
+        total_bytes += size
+    return files, charts, warnings
+
+
+def cleanup_stale_staging(max_age_seconds: int = DEFAULT_STAGING_MAX_AGE_SECONDS) -> None:
+    """删除超过指定时间的 staging 条目,中断残留不得进入后续运行。
+
+    Args:
+        max_age_seconds: 条目最大保留时间(秒,默认 3600;按 mtime 判断)。
+
+    Returns:
+        None;单项删除失败只记录日志,不阻断 Web 启动或新的分析。
+    """
+    staging_dir = OUTPUT_DIR / STAGING_DIR_NAME
+    if staging_dir.is_symlink():
+        logger.warning("staging 目录是符号链接,已跳过清理: %s", staging_dir)
+        return
+    if not staging_dir.is_dir():
+        return
+
+    now = time.time()
+    for item in staging_dir.iterdir():
+        try:
+            if now - item.lstat().st_mtime <= max_age_seconds:
+                continue
+            if item.is_dir() and not item.is_symlink():
+                shutil.rmtree(item)
+            else:
+                item.unlink()
+        except OSError as exc:
+            logger.warning("清理过期 staging 失败 %s: %s: %s", item, type(exc).__name__, exc)
 
 
 def _collect_outputs(
@@ -167,21 +315,19 @@ class DockerSandbox(Sandbox):
     """
 
     def execute(self, code: str) -> dict:
-        """在 Docker 容器中执行 AI 生成的 Python 代码。
+        """在加固 Docker 容器中执行代码,只回收本次白名单产物。
 
-        参数：
+        Args:
             code: AI 生成的完整 Python 源码字符串(含 import,不依赖外部变量)。
 
-        安全边界：
-            --network none(无网络)、--memory 1g、--cpus 1、30s 超时强杀;
-            代码文件只读挂 /code.py、数据目录只读挂 /data、产物目录可写挂 /outputs。
+        Returns:
+            结构化执行结果;容器只挂载临时 out/,无法访问项目历史 outputs/。
         """
         start = time.perf_counter()
 
         def elapsed() -> int:
             return int((time.perf_counter() - start) * 1000)
 
-        # Docker Desktop 未安装 / 未启动时,必须返回结构化 error 而不是抛异常
         if shutil.which("docker") is None:
             return make_result(
                 stderr=(
@@ -191,119 +337,135 @@ class DockerSandbox(Sandbox):
                 duration_ms=elapsed(),
             )
 
-        # 临时工作目录：代码文件单独只读挂载为 /code.py;
-        # 产物目录直接用项目 outputs/(可写挂载),让 charts/files 的相对路径
-        # 对用户可直接访问,也避免临时目录泄漏
         workspace = Path(tempfile.mkdtemp(prefix="agent_sandbox_"))
-        code_file = workspace / "code.py"
-        out_dir = OUTPUT_DIR
-        out_dir.mkdir(parents=True, exist_ok=True)
-        # 记录执行前已存在的产物：执行后只回收本次新增文件,
-        # 避免历史图表 / 历史归档被误算进本次结果
-        baseline = {
-            p.relative_to(out_dir).as_posix(): (p.stat().st_mtime_ns, p.stat().st_size)
-            for p in out_dir.rglob("*")
-            if p.is_file()
-        }
-        # utf-8 写入,避免中文注释在不同平台默认编码下损坏
-        code_file.write_text(code, encoding="utf-8")
-
-        container_name = f"agent-sandbox-{uuid.uuid4().hex[:8]}"
-        cmd = [
-            "docker", "run", "--rm",
-            "--name", container_name,
-            "--network", "none",
-            "--memory", "1g",
-            "--cpus", "1",
-            # 代码文件只读挂载为 /code.py,防止 AI 代码篡改自身输入
-            "-v", f"{_docker_host_path(code_file)}:{_CONTAINER_CODE_PATH}:ro",
-            # 产物目录可写：图表 / 导出文件落这里,供主进程回收
-            "-v", f"{_docker_host_path(out_dir)}:{_CONTAINER_OUTPUT_DIR}",
-            # 工作目录设为产物目录,AI 代码的相对写入也会被回收
-            "-w", _CONTAINER_OUTPUT_DIR,
-        ]
-        # 数据目录只读挂载为 /data,落实「源数据只读」红线;目录不存在则不挂载
-        # 每次执行时读取 SANDBOX_DATA_DIR,支持 analyze.py 动态指定分析目录
-        data_dir = get_data_dir()
-        if data_dir.is_dir():
-            cmd += ["-v", f"{_docker_host_path(data_dir)}:{_CONTAINER_DATA_DIR}:ro"]
-
-        cmd += [SANDBOX_IMAGE, "python", _CONTAINER_CODE_PATH]
-
+        exec_id = uuid.uuid4().hex
+        container_name = f"agent-sandbox-{exec_id[:8]}"
         try:
-            proc = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=SANDBOX_TIMEOUT,
-            )
-        except subprocess.TimeoutExpired:
-            # 超时必须强制清理容器,否则 --rm 只有在进程正常退出时才生效
-            subprocess.run(
-                ["docker", "rm", "-f", container_name],
-                capture_output=True,
-                timeout=10,
-            )
-            files, charts = _collect_outputs(out_dir, baseline)
-            return make_result(
-                stderr=f"TimeoutError: 执行超过 {SANDBOX_TIMEOUT}s,容器已强制终止。",
-                charts=charts,
-                files=files,
-                duration_ms=elapsed(),
-            )
-        except FileNotFoundError:
-            return make_result(
-                stderr="DockerError: docker 可执行文件不可用(Docker Desktop 未启动？)",
-                duration_ms=elapsed(),
-            )
-        except Exception as exc:  # 任何启动失败都要结构化返回,禁止静默失败
-            return make_result(
-                stderr=f"SandboxError: {type(exc).__name__}: {exc}",
-                duration_ms=elapsed(),
-            )
+            code_file = workspace / "code.py"
+            out_dir = workspace / "out"
+            stdout_path = workspace / "stdout.bin"
+            stderr_path = workspace / "stderr.bin"
+            out_dir.mkdir()
+            code_file.write_text(code, encoding="utf-8")
 
-        files, charts = _collect_outputs(out_dir, baseline)
+            cmd = [
+                "docker", "run", "--rm",
+                "--name", container_name,
+                "--network", "none",
+                "--memory", "1g",
+                "--cpus", "1",
+                "--pids-limit", "128",
+                "--ulimit", "fsize=20971520",
+                "--ulimit", "nofile=256",
+                "--cap-drop", "ALL",
+                "--security-opt", "no-new-privileges",
+                "--read-only",
+                "-e", "HOME=/tmp",
+                "-e", "TMPDIR=/tmp",
+                "--tmpfs", "/tmp:rw,size=64m",
+            ]
+            if os.getenv("SANDBOX_RUN_AS_ROOT") == "1":
+                logger.warning("已回退：非 root 模式不可用")
+            else:
+                cmd += ["--user", "65534:65534"]
+            cmd += [
+                # 代码与数据只读;仅本次临时 out/ 可写,项目 outputs/ 完全不可见
+                "-v", f"{_docker_host_path(code_file)}:{_CONTAINER_CODE_PATH}:ro",
+                "-v", f"{_docker_host_path(out_dir)}:{_CONTAINER_OUTPUT_DIR}",
+                "-w", _CONTAINER_OUTPUT_DIR,
+            ]
+            data_dir = get_data_dir()
+            if data_dir.is_dir():
+                cmd += ["-v", f"{_docker_host_path(data_dir)}:{_CONTAINER_DATA_DIR}:ro"]
+            cmd += [SANDBOX_IMAGE, "python", _CONTAINER_CODE_PATH]
 
-        # 退出码 125：Docker 守护进程层面的错误(未启动、无权限等)
-        if proc.returncode == 125:
+            try:
+                # 容器输出直接写临时文件,不把未经限制的字节流读进主进程内存
+                with stdout_path.open("wb") as stdout_handle, stderr_path.open("wb") as stderr_handle:
+                    proc = subprocess.run(
+                        cmd,
+                        stdout=stdout_handle,
+                        stderr=stderr_handle,
+                        timeout=SANDBOX_TIMEOUT,
+                    )
+            except subprocess.TimeoutExpired:
+                # --rm 只覆盖正常退出;超时先强制删容器,之后不再读取其输出
+                cleanup_error = ""
+                try:
+                    subprocess.run(
+                        ["docker", "rm", "-f", container_name],
+                        capture_output=True,
+                        timeout=10,
+                    )
+                except Exception as exc:  # noqa: BLE001 - 清理失败也必须显式返回
+                    cleanup_error = f" 容器清理失败: {type(exc).__name__}: {exc}"
+                files, charts, warnings = _stage_outputs(out_dir, exec_id)
+                return make_result(
+                    stderr=(
+                        f"TimeoutError: 执行超过 {SANDBOX_TIMEOUT}s,容器已强制终止。"
+                        f"{cleanup_error}"
+                    ),
+                    charts=charts,
+                    files=files,
+                    warnings=warnings,
+                    duration_ms=elapsed(),
+                )
+            except FileNotFoundError:
+                return make_result(
+                    stderr="DockerError: docker 可执行文件不可用(Docker Desktop 未启动？)",
+                    duration_ms=elapsed(),
+                )
+            except Exception as exc:  # noqa: BLE001 - 启动失败统一结构化返回
+                return make_result(
+                    stderr=f"SandboxError: {type(exc).__name__}: {exc}",
+                    duration_ms=elapsed(),
+                )
+
+            stdout = _read_captured_output(stdout_path, STDOUT_LIMIT)
+            stderr = _read_captured_output(stderr_path, STDERR_LIMIT)
+            files, charts, warnings = _stage_outputs(out_dir, exec_id)
+
+            if proc.returncode == 125:
+                return make_result(
+                    stdout=stdout,
+                    stderr=f"DockerError: Docker 守护进程不可用或参数错误。{stderr.strip()}",
+                    files=files,
+                    charts=charts,
+                    warnings=warnings,
+                    duration_ms=elapsed(),
+                )
+            if proc.returncode in (126, 127):
+                return make_result(
+                    stdout=stdout,
+                    stderr=(
+                        f"ImageError: 无法启动镜像 {SANDBOX_IMAGE}。请先执行 "
+                        f"`docker build -t {SANDBOX_IMAGE} sandbox/`。{stderr.strip()}"
+                    ),
+                    files=files,
+                    charts=charts,
+                    warnings=warnings,
+                    duration_ms=elapsed(),
+                )
+            if proc.returncode != 0:
+                return make_result(
+                    stdout=stdout,
+                    stderr=stderr,
+                    files=files,
+                    charts=charts,
+                    warnings=warnings,
+                    duration_ms=elapsed(),
+                )
             return make_result(
-                stderr=f"DockerError: Docker 守护进程不可用或参数错误。{proc.stderr.strip()}",
+                stdout=stdout,
+                stderr=stderr,
                 files=files,
                 charts=charts,
+                warnings=warnings,
                 duration_ms=elapsed(),
+                exit_status="success",
             )
-        # 退出码 126/127：镜像或命令不存在,多半是镜像未预构建
-        if proc.returncode in (126, 127):
-            return make_result(
-                stderr=(
-                    f"ImageError: 无法启动镜像 {SANDBOX_IMAGE}。请先执行 "
-                    f"`docker build -t {SANDBOX_IMAGE} sandbox/`。{proc.stderr.strip()}"
-                ),
-                files=files,
-                charts=charts,
-                duration_ms=elapsed(),
-            )
-
-        if proc.returncode != 0:
-            # 容器内代码抛异常：stderr 原样带回,供上层做错误根因分析
-            return make_result(
-                stdout=proc.stdout,
-                stderr=proc.stderr,
-                files=files,
-                charts=charts,
-                duration_ms=elapsed(),
-            )
-
-        return make_result(
-            stdout=proc.stdout,
-            stderr=proc.stderr,
-            files=files,
-            charts=charts,
-            duration_ms=elapsed(),
-            exit_status="success",
-        )
+        finally:
+            shutil.rmtree(workspace, ignore_errors=True)
 
 
 class E2BSandbox(Sandbox):
@@ -346,9 +508,10 @@ class E2BSandbox(Sandbox):
                 duration_ms=elapsed(),
             )
 
+        workspace = Path(tempfile.mkdtemp(prefix="agent_sandbox_"))
+        exec_id = uuid.uuid4().hex
         try:
             with E2BClient.create(timeout=SANDBOX_TIMEOUT) as client:
-                # 把本地数据集上传到沙箱 /data,保持与 Docker 后端相同的路径约定
                 data_dir = get_data_dir()
                 if data_dir.is_dir():
                     for item in data_dir.glob("*.csv"):
@@ -361,38 +524,39 @@ class E2BSandbox(Sandbox):
                     timeout=SANDBOX_TIMEOUT,
                     envs={"DATA_DIR": _CONTAINER_DATA_DIR},
                 )
-        except Exception as exc:  # 网络 / 鉴权 / 超时统一结构化返回
+
+            stdout = _cap_output_text("\n".join(execution.logs.stdout), STDOUT_LIMIT)
+            stderr = _cap_output_text("\n".join(execution.logs.stderr), STDERR_LIMIT)
+            out_dir = workspace / "out"
+            out_dir.mkdir()
+            # 下载先落本次临时目录,再与 Docker 共用白名单、配额和 staging 回收逻辑
+            for index, item in enumerate(execution.results or []):
+                png = getattr(item, "png", None)
+                if not png:
+                    continue
+                chart_file = out_dir / f"e2b_chart_{exec_id}_{index}.png"
+                chart_file.write_bytes(base64.b64decode(png))
+            files, charts, warnings = _stage_outputs(out_dir, exec_id)
+
+            error = execution.error
+            if error:
+                stderr = f"{error.name}: {error.value}".strip() or stderr
+            return make_result(
+                stdout=stdout,
+                stderr=_cap_output_text(stderr, STDERR_LIMIT),
+                charts=charts,
+                files=files,
+                warnings=warnings,
+                duration_ms=elapsed(),
+                exit_status="error" if error else "success",
+            )
+        except Exception as exc:  # noqa: BLE001 - 网络 / 鉴权 / 超时统一结构化返回
             return make_result(
                 stderr=f"E2BError: {type(exc).__name__}: {exc}",
                 duration_ms=elapsed(),
             )
-
-        stdout = "\n".join(execution.logs.stdout)
-        stderr = "\n".join(execution.logs.stderr)
-
-        # 图表以文件路径回传,不把 base64 塞进上下文;
-        # 按 make_result 的路径约定只返回文件名(相对 outputs/),不带 outputs/ 前缀
-        chart_paths: list[str] = []
-        for index, item in enumerate(execution.results or []):
-            png = getattr(item, "png", None)
-            if not png:
-                continue
-            OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-            chart_file = OUTPUT_DIR / f"e2b_chart_{int(start)}_{index}.png"
-            chart_file.write_bytes(base64.b64decode(png))
-            chart_paths.append(chart_file.name)
-
-        error = execution.error
-        if error:
-            stderr = f"{error.name}: {error.value}".strip() or stderr
-
-        return make_result(
-            stdout=stdout,
-            stderr=stderr,
-            charts=chart_paths,
-            duration_ms=elapsed(),
-            exit_status="error" if error else "success",
-        )
+        finally:
+            shutil.rmtree(workspace, ignore_errors=True)
 
 
 # 后端注册表：新增后端只需在此登记,调用方无需改动

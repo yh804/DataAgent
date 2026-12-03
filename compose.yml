@@ -1,0 +1,23 @@
+# 一键起 Web 服务:挂载宿主 Docker 拉起沙箱。
+# 安全前提:挂 docker.sock 等于把宿主 root 交给容器,仅限本机 / 可信内网自用;
+# 公网部署请改用 E2B(SANDBOX_BACKEND=e2b)或独立沙箱主机。
+services:
+  app:
+    build: .
+    image: data-analysis-agent:latest
+    container_name: data-analysis-agent
+    ports:
+      - "8000:8000"
+    env_file: .env
+    volumes:
+      # 运行产物持久化到宿主(报告 / trace / 检查点 / 索引)
+      - ./outputs:/app/outputs
+      # 数据源目录(沙箱内会以只读方式二次挂载)
+      - ./data:/app/data
+      # 让容器调用宿主 Docker 拉起沙箱:守护进程 socket
+      - /var/run/docker.sock:/var/run/docker.sock
+      # 宿主 docker CLI(不装进镜像;Linux 宿主路径)。
+      # Windows / macOS 宿主若该路径不存在,请改为在镜像内 apt 安装 docker-cli,
+      # 或确保 Docker Desktop 提供的 docker 可用。
+      - /usr/bin/docker:/usr/bin/docker:ro
+    restart: unless-stopped

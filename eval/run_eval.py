@@ -1,51 +1,59 @@
-"""数据分析 Agent 一键回归评估脚本。
+"""数据分析 Agent 一键回归评估脚本（支持分组、单条超时与结构化报告）。
 
-逐条执行 eval/cases.json 中的用例,按 checks 判定 pass/fail,输出表格,
-并把完整报告落到 outputs/eval/eval_report_<时间戳>.json。全部通过 exit 0,
-任一失败 exit 1(可接 CI)。
+逐条执行 eval/cases.json 中的用例,按 checks 判定 PASS / FAIL / SKIP,输出表格,
+并把完整报告落到 outputs/eval/eval_report_<时间戳>.json。
+只有确定性断言失败时 exit 1;全部 skip 时 exit 0;judge 结果不参与 exit code。
 
 用法：
-    python eval/run_eval.py                  # 跑全部用例
-    python eval/run_eval.py --only case_count_rows   # 只跑指定用例
-    python eval/run_eval.py --verbose         # 失败时打印 final_answer 便于排查
+    python eval/run_eval.py                          # 跑全部用例
+    python eval/run_eval.py --group numeric --group multiturn
+    python eval/run_eval.py --case num_gmv           # 只跑指定 id（--only 为旧别名）
+    python eval/run_eval.py --verbose                # 失败时打印 final_answer
+
+环境变量：
+    EVAL_CASE_TIMEOUT   单条用例超时秒数（默认 240）
+    EVAL_DB=1           启用 group=db 的数据库用例（默认 skip）
 
 前置条件：
-    1. .env 已配置 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL(deepseek-chat);
-    2. Docker Desktop 在运行,且已执行 `docker build -t data-agent-sandbox:py311 sandbox/`;
-    3. data/processed/ 下有 测试数据.csv(800 行：用户ID/分组/收入/是否购买/访问时长);
-    4. 联网可用(调用 LLM)。
+    1. .env 已配置 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL；
+    2. Docker Desktop 在运行,且已执行 `docker build -t data-agent-sandbox:py311 sandbox/`；
+    3. 需要的数据集由用例自动暂存到 data/processed（用后即删）。
 
-预期：8 条全绿,总耗时约 2 分钟(LLM + Docker 冷启动各占一部分)。
+支持的检查项（缺省即不检查）：
+    - final_contains / final_contains_any / final_not_contains / final_not_empty
+    - error_contains / error_empty
+    - charts_min
+    - messages_contains
+    - max_duration_ms
+    - report_sections / summary_contains / summary_contains_any / summary_not_contains
+    - stdout_contains / stdout_not_contains（只检查沙箱 stdout,不含问题回显）
+    - metric_tolerance {metric_id, value, rel_tol}（rel_tol 缺省 0.005）
+    - metric_range {metric_id, min, max}
+    - run_id_changed（仅多轮用例）
+    - dataset_name_equals（仅多轮用例）
+    - recovery_path（重试成功或明确报错,二选一）
 
-支持的检查项(见 eval/cases.json,缺省即不检查)：
-    - final_contains: [str]        final_answer 必须包含这些子串
-    - final_contains_any: [str]    final_answer 至少包含其中一个子串
-    - final_not_contains: [str]    final_answer 不能包含这些子串
-    - final_not_empty: bool        True=必须非空;False=必须为空
-    - error_contains: [str]        error_analysis 必须包含这些子串
-    - charts_min: int              本次新增图表数量下限
-    - messages_contains: [str]     messages 拼接后必须包含这些子串
-    - max_duration_ms: int         单用例墙钟耗时上限(毫秒)
-    - report_sections: [str]       按 state["run_id"] 读 outputs/runs/<id>/report.md,
-                                   断言这些章节标题全部存在(批次 B 新增)
-    - summary_contains: [str]      读 report.md 的汇总正文(「## 一句话结论」到「## 图表」),
-                                   断言这些子串全部出现(批次 C 新增:不再被附录兜底)
-    - summary_not_contains: [str]  汇总正文不能包含这些子串
-    - metric_tolerance: {metric_id, value, rel_tol}
-                                   数字裁判:从 exec_result.stdout 解析
-                                   「METRIC <metric_id>=<数值>」行,与期望值比相对误差,
-                                   超 rel_tol 判 FAIL;来源优先 checks.metric_tolerance,
-                                   缺省回落到用例顶层 tolerance 字段(兼容 metric/metric_id 键名)
+用例字段：
+    id / question（或 turns 多轮）/ group / checks / note
+    datasets（从 domains/<pack>/examples 或 eval/fixtures 暂存）/ fixtures / pack
+    skip_unless_env（环境变量未置 1 时记 SKIP）
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
+import multiprocessing as mp
+import os
+import platform
+import queue as queue_module
 import shutil
+import subprocess
 import sys
 import time
 import traceback
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -57,29 +65,50 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from main import run_agent  # noqa: E402  (sys.path 调整后再导入)
 # 引用 main 模块以读取 LAST_TRACE_PATH(本文件也有 main() 函数,故用别名避免遮蔽)
-import main as main_module
+import main as main_module  # noqa: E402
 
 # 评估用例与报告输出路径
 CASES_PATH = Path(__file__).resolve().parent / "cases.json"
+FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 OUTPUT_DIR = PROJECT_ROOT / "outputs"
+DATA_DIR = PROJECT_ROOT / "data" / "processed"
+
+# 单条用例默认超时(秒):LLM + Docker 冷启动足够,异常用例不会拖死整轮
+CASE_TIMEOUT_DEFAULT = 240
+# 报告里 stderr 末 N 行,失败时便于直接定位
+STDERR_TAIL_LINES = 20
+# metric_tolerance 缺省相对容差
+DEFAULT_REL_TOL = 0.005
 
 
-def load_cases(cases_path: Path | None = None, only_id: str | None = None) -> list[dict]:
-    """加载评估用例,支持 --cases 传入任意 JSON 路径与 --only 过滤单条。
+def _case_timeout() -> int:
+    """读取 EVAL_CASE_TIMEOUT,非法值回退默认 240 秒。"""
+    raw = os.getenv("EVAL_CASE_TIMEOUT", str(CASE_TIMEOUT_DEFAULT)).strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        return CASE_TIMEOUT_DEFAULT
+    return value if value > 0 else CASE_TIMEOUT_DEFAULT
 
-    参数：
-        cases_path: 用例文件路径;None 时用默认 CASES_PATH(eval/cases.json)。
-                    传入 domains/ecommerce/eval/cases.json 时,顶层的
-                    domain / version / note / metrics / datasets / tolerance
-                    等扩展字段会被自然忽略,只取 cases 数组,不会报错。
-        only_id: 仅运行该 id 的用例;None 表示运行全部。
 
-    返回：
+def load_cases(
+    cases_path: Path | None = None,
+    only_id: str | None = None,
+    groups: list[str] | None = None,
+) -> list[dict]:
+    """加载评估用例,支持任意 JSON 路径、单条 id 与分组过滤。
+
+    Args:
+        cases_path: 用例文件路径;None 时用默认 eval/cases.json。
+        only_id: 仅运行该 id（--case / --only）;None 表示不按 id 过滤。
+        groups: 仅运行这些 group（--group 可重复）;None 或空表示全部。
+
+    Returns:
         用例字典列表。
 
-    异常：
-        FileNotFoundError: 指定的 cases 路径不存在;
-        ValueError: --only 指定的 id 不存在。
+    Raises:
+        FileNotFoundError: 用例文件不存在。
+        ValueError: 指定 id 或分组没有任何匹配用例。
     """
     path = cases_path or CASES_PATH
     if not path.is_file():
@@ -87,50 +116,83 @@ def load_cases(cases_path: Path | None = None, only_id: str | None = None) -> li
 
     data = json.loads(path.read_text(encoding="utf-8"))
     cases = data.get("cases", [])
+
     if only_id:
         filtered = [c for c in cases if c.get("id") == only_id]
         if not filtered:
-            raise ValueError(f"--only 指定的用例 id 不存在: {only_id}")
-        return filtered
+            raise ValueError(f"--case 指定的用例 id 不存在: {only_id}")
+        cases = filtered
+    if groups:
+        wanted = set(groups)
+        cases = [c for c in cases if c.get("group", "general") in wanted]
+        if not cases:
+            raise ValueError(f"--group 未匹配到任何用例: {sorted(wanted)}")
     return cases
 
 
+def _resolve_case_sources(case: dict, pack_dir: Path | None) -> list[Path]:
+    """按用例声明的 datasets / fixtures 找出宿主机源文件。
+
+    Args:
+        case: 单条用例;读取 datasets / fixtures / pack 字段。
+        pack_dir: 用例文件位于 domains/<name>/eval/ 时的领域包根目录。
+
+    Returns:
+        源文件路径候选列表（不保证存在,调用方逐一判断）。
+    """
+    sources: list[Path] = []
+    examples_dirs: list[Path] = []
+    if pack_dir is not None:
+        examples_dirs.append(pack_dir / "examples")
+    pack = case.get("pack")
+    if pack:
+        examples_dirs.append(PROJECT_ROOT / "domains" / str(pack) / "examples")
+    for name in case.get("datasets") or []:
+        for directory in examples_dirs:
+            sources.append(directory / name)
+        sources.append(FIXTURES_DIR / name)
+    for name in case.get("fixtures") or []:
+        sources.append(FIXTURES_DIR / name)
+    return sources
+
+
 def _stage_case_datasets(case: dict, pack_dir: Path | None) -> list[Path]:
-    """把领域包用例引用的数据集复制到 data/processed,仅在缺失时复制。
+    """把用例引用的数据集复制到 data/processed,仅在目标缺失时复制。
 
-    参数：
-        case: 单条用例;读取其中的 datasets 字段(如 ["orders.csv"])。
-        pack_dir: 领域包根目录(如 domains/ecommerce);None 时不做任何事。
+    Args:
+        case: 单条用例;读取 datasets / fixtures / pack。
+        pack_dir: 领域包根目录;None 表示不是领域包用例。
 
-    返回：
-        本次实际复制进去的目标文件路径列表,供评测结束后清理;
-        已存在而跳过的文件不在列表里(那是用户自己的数据,绝不动)。
-
-    为什么复制而不是直接读领域包目录：
-        沙箱只挂载 data/processed,agent 也只认这个目录;复制一份让
-        业务数据和演示数据走同一条路径,避免为 eval 单独开沙箱挂载。
+    Returns:
+        本次实际复制进去的目标路径,供评测结束后清理;
+        已存在而跳过的文件不在列表里（那是用户自己的数据,绝不动）。
     """
     staged: list[Path] = []
-    if pack_dir is None:
-        return staged
-    examples = pack_dir / "examples"
-    for name in case.get("datasets") or []:
-        source = examples / name
+    needed: list[str] = []
+    for name in (case.get("datasets") or []) + (case.get("fixtures") or []):
+        if name and name not in needed:
+            needed.append(name)
+
+    for name in needed:
+        # 运行时按 PROJECT_ROOT 解析,便于测试重定向到临时目录
         target = PROJECT_ROOT / "data" / "processed" / name
-        # 已存在就不覆盖:避免 eval 把用户手改过的同名数据冲掉
-        if source.is_file() and not target.exists():
+        if target.exists():
+            continue
+        for source in _resolve_case_sources(case, pack_dir):
+            if source.name != name or not source.is_file():
+                continue
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
             staged.append(target)
+            break
     return staged
 
 
 def _cleanup_staged_datasets(staged: list[Path]) -> None:
     """评测结束后删除本次复制进去的数据文件,只删自己复制的。
 
-    参数：
+    Args:
         staged: _stage_case_datasets 返回的路径列表。
-                已存在而被跳过的文件不在其中,因此不会被误删。
     """
     for path in staged:
         try:
@@ -141,7 +203,7 @@ def _cleanup_staged_datasets(staged: list[Path]) -> None:
 
 
 def _messages_text(state: dict) -> str:
-    """把 state["messages"] 里所有消息的 content 拼成一段文本,供 messages_contains 检查。"""
+    """把 state["messages"] 里所有消息的 content 拼成一段文本。"""
     parts: list[str] = []
     for msg in state.get("messages", []):
         content = getattr(msg, "content", None)
@@ -153,12 +215,7 @@ def _messages_text(state: dict) -> str:
 
 
 def _report_text(state: dict) -> str:
-    """读取本次运行的 report.md 正文;找不到时返回空串。
-
-    为什么读文件而不是用 final_answer:
-        final_answer 末尾带「附录：原始输出」,汇总写崩也能命中数字;
-        只有 report.md 的正文才能真实反映汇总质量。
-    """
+    """读取本次运行的 report.md 正文;找不到时返回空串。"""
     run_id = state.get("run_id") or ""
     if not run_id:
         return ""
@@ -169,11 +226,7 @@ def _report_text(state: dict) -> str:
 
 
 def _summary_body(report_text: str) -> str:
-    """取报告「## 一句话结论」到「## 图表」之间的汇总正文。
-
-    这段包含结论 / 发现 / 建议 / 局限(以及自动警告),不包含
-    「口径与数据版本」「生成代码」「附录」,避免把非汇总内容当成断言目标。
-    """
+    """取报告「## 一句话结论」到「## 图表」之间的汇总正文。"""
     start_marker = "## 一句话结论"
     end_marker = "## 图表"
     start = report_text.find(start_marker)
@@ -186,14 +239,15 @@ def _summary_body(report_text: str) -> str:
 
 
 def _parse_metric_lines(stdout: str) -> dict[str, float]:
-    """从 stdout 解析「METRIC <metric_id>=<数值>」行,返回 {metric_id: float}。
+    """从 stdout 解析「METRIC <metric_id>=<数值>」行。
 
-    参数：
-        stdout: 沙箱执行结果的标准输出;每行一个指标,
-                格式固定为 METRIC <id>=<数值>(float() 可解析)。
+    支持负数、科学计数法与千分位逗号（如 METRIC gmv=1,193,284.77）。
 
-    返回：
-        解析成功的指标字典;格式不符或数值无法解析的行直接跳过。
+    Args:
+        stdout: 沙箱执行结果的标准输出;每行一个指标。
+
+    Returns:
+        解析成功的指标字典（float）;格式不符或无法解析的行直接跳过。
     """
     metrics: dict[str, float] = {}
     for line in stdout.splitlines():
@@ -207,169 +261,359 @@ def _parse_metric_lines(stdout: str) -> dict[str, float]:
         metric_id = metric_id.strip()
         if not metric_id:
             continue
+        cleaned = raw_value.strip().replace(",", "").replace("，", "")
         try:
-            metrics[metric_id] = float(raw_value.strip())
+            metrics[metric_id] = float(cleaned)
         except ValueError:
             continue
     return metrics
 
 
-def check_case(case: dict, state: dict, duration_ms: int) -> list[str]:
-    """按用例的 checks 逐项校验,返回失败原因列表(空列表表示全部通过)。
+def _fmt_num(value: float) -> str:
+    """把数值格式化成人类可读字符串（不用科学计数法,去掉多余零）。"""
+    # NaN / ±inf 无法转 int,原样输出,避免断言格式化本身抛异常掩盖真实差异
+    if not math.isfinite(value):
+        return str(value)
+    if value == int(value) and abs(value) < 1e15:
+        return str(int(value))
+    return f"{value:.6f}".rstrip("0").rstrip(".")
 
-    参数：
-        case: 单条用例字典,含 question / checks。
-        state: run_agent 返回的最终状态。
-        duration_ms: 本用例的墙钟耗时(毫秒)。
 
-    返回：
-        失败原因字符串列表。每个元素描述一项未通过的检查。
+def _stderr_tail(state: dict, lines: int = STDERR_TAIL_LINES) -> str:
+    """取沙箱 stderr 的最后若干行,供失败详情与报告使用。"""
+    text = str((state.get("exec_result") or {}).get("stderr") or "")
+    tail = text.splitlines()[-lines:]
+    return "\n".join(tail)
+
+
+def _add(asserts: list[dict], name: str, ok: bool, detail: str = "") -> None:
+    """追加一条结构化断言;失败时保留期望 / 实际 / 偏差等细节。"""
+    asserts.append({"name": name, "ok": bool(ok), "detail": "" if ok else detail})
+
+
+def check_case(
+    case: dict,
+    state: dict,
+    duration_ms: int,
+    meta: dict | None = None,
+) -> list[dict]:
+    """按用例 checks 逐项校验,返回结构化断言列表。
+
+    Args:
+        case: 单条用例字典（含 checks / tolerance）。
+        state: 最后一轮 run_agent 返回的最终状态。
+        duration_ms: 本用例墙钟耗时（毫秒）。
+        meta: 多轮附加信息 {run_ids, dataset_name, turn_count};单轮可为 None。
+
+    Returns:
+        [{"name", "ok", "detail"}];detail 仅在失败时非空。
     """
     checks = case.get("checks", {}) or {}
-    failures: list[str] = []
+    meta = meta or {}
+    asserts: list[dict] = []
 
     final = state.get("final_answer", "") or ""
     err = state.get("error_analysis", "") or ""
-    charts = state.get("exec_result", {}).get("charts", []) or []
+    exec_result = state.get("exec_result") or {}
+    stdout = str(exec_result.get("stdout") or "")
+    charts = exec_result.get("charts", []) or []
     msgs = _messages_text(state)
 
-    # ---- final_contains ----
     for expected in checks.get("final_contains", []):
-        if expected not in final:
-            failures.append(f"final_contains 缺失: {expected!r}")
+        _add(
+            asserts,
+            f"final_contains:{expected}",
+            expected in final,
+            f"期望 final_answer 包含 {expected!r}，实际末尾为 {final[-200:]!r}",
+        )
 
-    # ---- final_contains_any(至少命中一个,用于同义表述的场景)----
     any_expected = checks.get("final_contains_any", [])
-    if any_expected and not any(token in final for token in any_expected):
-        failures.append(f"final_contains_any 均未出现: {any_expected!r}")
+    if any_expected:
+        hit = [token for token in any_expected if token in final]
+        _add(
+            asserts,
+            "final_contains_any",
+            bool(hit),
+            f"期望至少出现 {any_expected!r} 之一，实际末尾为 {final[-200:]!r}",
+        )
 
-    # ---- final_not_contains ----
     for forbidden in checks.get("final_not_contains", []):
-        if forbidden in final:
-            failures.append(f"final_not_contains 出现: {forbidden!r}")
+        _add(
+            asserts,
+            f"final_not_contains:{forbidden}",
+            forbidden not in final,
+            f"期望 final_answer 不包含 {forbidden!r}，实际出现",
+        )
 
-    # ---- final_not_empty (bool) ----
     if "final_not_empty" in checks:
-        if checks["final_not_empty"]:
-            if not final:
-                failures.append("final_not_empty=True 但 final_answer 为空")
-        else:
-            if final:
-                failures.append("final_not_empty=False 但 final_answer 非空")
+        want = bool(checks["final_not_empty"])
+        _add(
+            asserts,
+            "final_not_empty",
+            bool(final) == want,
+            f"期望 final_not_empty={want}，实际 final_answer 长度 {len(final)}",
+        )
 
-    # ---- error_contains ----
     for expected in checks.get("error_contains", []):
-        if expected not in err:
-            failures.append(f"error_contains 缺失: {expected!r}")
+        _add(
+            asserts,
+            f"error_contains:{expected}",
+            expected in err,
+            f"期望 error_analysis 包含 {expected!r}，实际为 {err[-200:]!r}",
+        )
 
-    # ---- charts_min ----
+    if "error_empty" in checks:
+        want = bool(checks["error_empty"])
+        _add(
+            asserts,
+            "error_empty",
+            (not err) == want,
+            f"期望 error_analysis 为空={want}，实际为 {err[-200:]!r}",
+        )
+
     if "charts_min" in checks:
-        if len(charts) < checks["charts_min"]:
-            failures.append(
-                f"charts_min={checks['charts_min']} 但实际生成 {len(charts)} 个图表"
-            )
+        _add(
+            asserts,
+            "charts_min",
+            len(charts) >= checks["charts_min"],
+            f"期望图表数 >= {checks['charts_min']}，实际 {len(charts)}",
+        )
 
-    # ---- messages_contains ----
     for expected in checks.get("messages_contains", []):
-        if expected not in msgs:
-            failures.append(f"messages_contains 缺失: {expected!r}")
+        _add(
+            asserts,
+            f"messages_contains:{expected}",
+            expected in msgs,
+            f"期望 messages 包含 {expected!r}",
+        )
 
-    # ---- max_duration_ms ----
     if "max_duration_ms" in checks:
-        if duration_ms > checks["max_duration_ms"]:
-            failures.append(
-                f"max_duration_ms={checks['max_duration_ms']} 但实际 {duration_ms}ms"
-            )
+        _add(
+            asserts,
+            "max_duration_ms",
+            duration_ms <= checks["max_duration_ms"],
+            f"期望耗时 <= {checks['max_duration_ms']}ms，实际 {duration_ms}ms",
+        )
 
-    # ---- report_sections ----
-    # 断言运行归档里的 report.md 章节齐全:验证 summarize 节点真的落了盘,
-    # 而不只是 final_answer 文本里出现过这些标题
     sections = checks.get("report_sections", [])
     if sections:
-        run_id = state.get("run_id") or ""
-        report_path = OUTPUT_DIR / "runs" / run_id / "report.md" if run_id else None
-        if not report_path or not report_path.is_file():
-            failures.append(f"report_sections 检查失败: 找不到运行报告(run_id={run_id!r})")
+        report_text = _report_text(state)
+        if not report_text:
+            _add(
+                asserts,
+                "report_sections",
+                False,
+                f"找不到运行报告（run_id={state.get('run_id')!r}）",
+            )
         else:
-            report_text = report_path.read_text(encoding="utf-8")
             for section in sections:
-                if section not in report_text:
-                    failures.append(f"report_sections 缺失章节: {section!r}")
+                _add(
+                    asserts,
+                    f"report_sections:{section}",
+                    section in report_text,
+                    f"期望 report.md 包含章节 {section!r}",
+                )
 
-    # ---- summary_contains / summary_not_contains ----
-    # 断言对象是 report.md 的汇总正文(不含附录 / 生成代码 / 数据版本),
-    # 保证「汇总写崩」时用例真的会红,而不是被 final_answer 附录兜底
-    need_summary = checks.get("summary_contains") or checks.get("summary_not_contains")
+    need_summary = (
+        checks.get("summary_contains")
+        or checks.get("summary_contains_any")
+        or checks.get("summary_not_contains")
+    )
     if need_summary:
         report_text = _report_text(state)
         if not report_text:
-            failures.append(
-                f"summary 检查失败: 找不到运行报告(run_id={state.get('run_id')!r})"
+            _add(
+                asserts,
+                "summary",
+                False,
+                f"找不到运行报告（run_id={state.get('run_id')!r}）",
             )
         else:
             body = _summary_body(report_text)
             if not body:
-                failures.append("summary 检查失败: report.md 缺少「## 一句话结论」汇总正文")
+                _add(
+                    asserts,
+                    "summary",
+                    False,
+                    "report.md 缺少「## 一句话结论」汇总正文",
+                )
             for expected in checks.get("summary_contains", []):
-                if expected not in body:
-                    failures.append(f"summary_contains 缺失(汇总正文): {expected!r}")
+                _add(
+                    asserts,
+                    f"summary_contains:{expected}",
+                    expected in body,
+                    f"期望汇总正文包含 {expected!r}",
+                )
+            any_summary = checks.get("summary_contains_any", [])
+            if any_summary:
+                _add(
+                    asserts,
+                    "summary_contains_any",
+                    any(token in body for token in any_summary),
+                    f"期望汇总正文至少包含 {any_summary!r} 之一",
+                )
             for forbidden in checks.get("summary_not_contains", []):
-                if forbidden in body:
-                    failures.append(f"summary_not_contains 出现(汇总正文): {forbidden!r}")
+                _add(
+                    asserts,
+                    f"summary_not_contains:{forbidden}",
+                    forbidden not in body,
+                    f"期望汇总正文不包含 {forbidden!r}，实际出现",
+                )
 
-    # ---- metric_tolerance(数字裁判)----
-    # 来源优先 checks.metric_tolerance,缺省回落到用例顶层 tolerance 字段;
-    # 兼容 metric / metric_id 两种键名
+    for expected in checks.get("stdout_contains", []):
+        _add(
+            asserts,
+            f"stdout_contains:{expected}",
+            expected in stdout,
+            f"期望沙箱 stdout 包含 {expected!r}，实际末尾为 {stdout[-200:]!r}",
+        )
+
+    for forbidden in checks.get("stdout_not_contains", []):
+        _add(
+            asserts,
+            f"stdout_not_contains:{forbidden}",
+            forbidden not in stdout,
+            f"期望沙箱 stdout 不包含 {forbidden!r}，实际出现",
+        )
+
+    # ---- metric_tolerance（数字裁判,失败信息含期望 / 实际 / 偏差）----
     tolerance = checks.get("metric_tolerance") or case.get("tolerance")
     if tolerance:
         metric_id = tolerance.get("metric_id") or tolerance.get("metric") or ""
         expected = tolerance.get("value")
         rel_tol = tolerance.get("rel_tol")
-        stdout = state.get("exec_result", {}).get("stdout", "") or ""
-        parsed_metrics = _parse_metric_lines(stdout)
-        if metric_id not in parsed_metrics:
-            failures.append(f"metric_tolerance 检查失败: 未输出 METRIC {metric_id}")
-        elif expected is not None and rel_tol is not None:
-            actual = parsed_metrics[metric_id]
+        if rel_tol is None:
+            rel_tol = DEFAULT_REL_TOL
+        parsed = _parse_metric_lines(stdout)
+        if metric_id not in parsed:
+            _add(
+                asserts,
+                f"metric_tolerance:{metric_id}",
+                False,
+                (
+                    f"未输出 METRIC {metric_id} 行（期望 {expected}）;"
+                    f"stderr 末 {STDERR_TAIL_LINES} 行:\n{_stderr_tail(state)}"
+                ),
+            )
+        elif expected is not None:
+            actual = parsed[metric_id]
             rel_err = abs(actual - expected) / max(abs(expected), 1e-12)
-            if rel_err > rel_tol:
-                failures.append(
-                    f"metric_tolerance 超差: {metric_id} 期望 {expected},"
-                    f"实际 {actual},相对误差 {rel_err:.4f} > 容差 {rel_tol}"
-                )
+            deviation = (actual - expected) / expected * 100 if expected else float("nan")
+            _add(
+                asserts,
+                f"metric_tolerance:{metric_id}",
+                rel_err <= rel_tol,
+                (
+                    f"{metric_id} 期望 {_fmt_num(expected)}，实际 {_fmt_num(actual)}，"
+                    f"偏差 {deviation:+.1f}%（相对误差 {rel_err:.2%}，容差 {rel_tol:.3%}）"
+                ),
+            )
 
-    return failures
+    # ---- metric_range（如 p 值必须落在 [0.02, 0.04]）----
+    metric_range = checks.get("metric_range")
+    if metric_range:
+        metric_id = metric_range.get("metric_id") or metric_range.get("metric") or ""
+        low = metric_range.get("min")
+        high = metric_range.get("max")
+        parsed = _parse_metric_lines(stdout)
+        if metric_id not in parsed:
+            _add(
+                asserts,
+                f"metric_range:{metric_id}",
+                False,
+                (
+                    f"未输出 METRIC {metric_id} 行（期望区间 [{low}, {high}]）;"
+                    f"stderr 末 {STDERR_TAIL_LINES} 行:\n{_stderr_tail(state)}"
+                ),
+            )
+        else:
+            actual = parsed[metric_id]
+            _add(
+                asserts,
+                f"metric_range:{metric_id}",
+                low <= actual <= high,
+                f"{metric_id} 期望区间 [{low}, {high}]，实际 {_fmt_num(actual)}",
+            )
+
+    # ---- 多轮断言 ----
+    run_ids = meta.get("run_ids") or []
+    if checks.get("run_id_changed"):
+        changed = len(run_ids) >= 2 and all(run_ids) and run_ids[-1] != run_ids[0]
+        _add(
+            asserts,
+            "run_id_changed",
+            changed,
+            f"期望第二轮 run_id 与首轮不同，实际 run_ids={run_ids!r}",
+        )
+
+    if "dataset_name_equals" in checks:
+        expected = checks["dataset_name_equals"]
+        actual = meta.get("dataset_name", "")
+        _add(
+            asserts,
+            "dataset_name_equals",
+            actual == expected,
+            f"期望 dataset_name={expected!r}，实际 {actual!r}",
+        )
+
+    # ---- 恢复路径：重试后成功,或明确报错且不给假数据 ----
+    if checks.get("recovery_path"):
+        iteration = int(state.get("iteration", 0) or 0)
+        exit_status = exec_result.get("exit_status")
+        if exit_status == "success":
+            ok = iteration >= 2 and "次失败" in msgs
+            detail = (
+                f"期望成功前至少失败一次（iteration>=2 且 messages 有失败记录），"
+                f"实际 iteration={iteration}，messages 含失败={'次失败' in msgs}"
+            )
+        else:
+            markers = ("不可重试", "失败", "缺少", "无法", "不一致", "不存在")
+            ok = bool(final.strip()) and any(
+                marker in final or marker in err for marker in markers
+            )
+            detail = (
+                "期望失败时 final_answer 明确写出失败原因（含 "
+                f"{markers!r} 之一），实际 final_answer={final[-200:]!r}"
+            )
+        _add(asserts, "recovery_path", ok, detail)
+
+    return asserts
 
 
-def run_one(case: dict, verbose: bool) -> dict:
-    """执行单条用例并返回结构化结果。
+def _execute_case(case: dict) -> dict:
+    """在子进程中执行一条用例（单轮或多轮）,返回可 JSON 序列化的结果。
 
-    参数：
+    Args:
         case: 用例字典。
-        verbose: 是否在失败时打印 final_answer。
 
-    返回：
-        {id, question, result, duration_ms, iteration, charts,
-         final_answer, error_analysis, trace_path, failures}
-
-    异常处理：
-        run_agent 抛出的任何异常都被捕获,记为失败并附带 traceback,
-        保证单条用例出错不会中断整个评估。
+    Returns:
+        结构化结果 {id, group, status, result, duration_ms, run_id, asserts, ...}。
     """
-    question = case["question"]
     case_id = case["id"]
-
+    group = case.get("group", "general")
     start = time.perf_counter()
+    turns = case.get("turns") or [case["question"]]
+    thread_id = uuid.uuid4().hex
+    state: dict = {}
+    run_ids: list[str] = []
+
     try:
-        # auto_approve=True 跳过 HITL 审批,避免评估卡在人工交互;
-        # 不传 thread_id → run_agent 内部生成独立 uuid,用例之间互不影响
-        state = run_agent(question, auto_approve=True)
+        for index, question in enumerate(turns):
+            # 同一 thread_id:首轮全新初始化,后续轮续跑以继承 dataset_name 等字段
+            state = run_agent(
+                question,
+                thread_id=thread_id,
+                continue_session=index > 0,
+                auto_approve=True,
+            )
+            run_ids.append(str(state.get("run_id") or ""))
     except Exception:  # 图执行或依赖异常：结构化记失败,不吞掉现场
         duration_ms = int((time.perf_counter() - start) * 1000)
-        failures = ["run_agent 抛出异常:\n" + traceback.format_exc()]
-        result = {
+        detail = "run_agent 抛出异常:\n" + traceback.format_exc()
+        return {
             "id": case_id,
-            "question": question,
+            "group": group,
+            "status": "FAIL",
             "result": "FAIL",
             "duration_ms": duration_ms,
             "iteration": None,
@@ -377,79 +621,283 @@ def run_one(case: dict, verbose: bool) -> dict:
             "final_answer": "",
             "error_analysis": "",
             "run_id": "",
+            "run_ids": run_ids,
             "trace_path": main_module.LAST_TRACE_PATH or "",
-            "failures": failures,
+            "asserts": [{"name": "case_execution", "ok": False, "detail": detail}],
+            "failures": [detail],
+            "stderr_tail": "",
         }
-        return result
 
     duration_ms = int((time.perf_counter() - start) * 1000)
-    failures = check_case(case, state, duration_ms)
-
-    result = {
+    meta = {
+        "run_ids": run_ids,
+        "first_run_id": run_ids[0] if run_ids else "",
+        "turn_count": len(turns),
+        "dataset_name": str(state.get("dataset_name") or ""),
+    }
+    asserts = check_case(case, state, duration_ms, meta)
+    failures = [
+        f"{item['name']}: {item['detail']}" for item in asserts if not item["ok"]
+    ]
+    return {
         "id": case_id,
-        "question": question,
+        "group": group,
+        "status": "PASS" if not failures else "FAIL",
         "result": "PASS" if not failures else "FAIL",
         "duration_ms": duration_ms,
         "iteration": state.get("iteration"),
-        "charts": state.get("exec_result", {}).get("charts", []) or [],
+        "charts": (state.get("exec_result") or {}).get("charts", []) or [],
         "final_answer": state.get("final_answer", "") or "",
         "error_analysis": state.get("error_analysis", "") or "",
         "run_id": state.get("run_id", "") or "",
-        # 本次 run_agent 生成的 trace 文件路径,便于从报告直接跳转定位
+        "run_ids": run_ids,
+        "dataset_name": meta["dataset_name"],
         "trace_path": main_module.LAST_TRACE_PATH or "",
+        "asserts": asserts,
         "failures": failures,
+        "stderr_tail": _stderr_tail(state),
     }
 
-    if verbose and failures:
-        print(f"\n--- [{case_id}] final_answer ---")
-        print(result["final_answer"] or "(空)")
-        print(f"--- [{case_id}] error_analysis ---")
-        print(result["error_analysis"] or "(空)")
 
-    return result
+def _case_worker(case: dict, result_queue) -> None:
+    """子进程入口：执行用例并把结果放回队列,任何异常都转成 FAIL。"""
+    try:
+        result = _execute_case(case)
+    except BaseException:  # noqa: BLE001 - 子进程必须把一切异常带回父进程
+        result = {
+            "id": case.get("id", ""),
+            "group": case.get("group", "general"),
+            "status": "FAIL",
+            "result": "FAIL",
+            "duration_ms": 0,
+            "iteration": None,
+            "charts": [],
+            "final_answer": "",
+            "error_analysis": "",
+            "run_id": "",
+            "run_ids": [],
+            "trace_path": "",
+            "asserts": [
+                {"name": "worker_crash", "ok": False, "detail": traceback.format_exc()}
+            ],
+            "failures": ["worker_crash: " + traceback.format_exc()],
+            "stderr_tail": "",
+        }
+    result_queue.put(result)
+
+
+def _timeout_result(case: dict, timeout: int) -> dict:
+    """构造超时用例的 FAIL 结果（status=FAIL, 断言名 case_timeout）。"""
+    return {
+        "id": case.get("id", ""),
+        "group": case.get("group", "general"),
+        "status": "FAIL",
+        "result": "FAIL",
+        "duration_ms": timeout * 1000,
+        "iteration": None,
+        "charts": [],
+        "final_answer": "",
+        "error_analysis": "",
+        "run_id": "",
+        "run_ids": [],
+        "trace_path": "",
+        "asserts": [
+            {
+                "name": "case_timeout",
+                "ok": False,
+                "detail": f"单条用例超过 {timeout}s 未完成，子进程已 terminate",
+            }
+        ],
+        "failures": [f"case_timeout: 单条用例超过 {timeout}s 未完成"],
+        "stderr_tail": "",
+    }
+
+
+def _crash_result(case: dict, exit_code, duration_ms: int) -> dict:
+    """构造子进程异常退出的 FAIL 结果（未拿到队列数据时使用）。"""
+    detail = f"子进程异常退出（exitcode={exit_code}），未返回结果"
+    return {
+        "id": case.get("id", ""),
+        "group": case.get("group", "general"),
+        "status": "FAIL",
+        "result": "FAIL",
+        "duration_ms": duration_ms,
+        "iteration": None,
+        "charts": [],
+        "final_answer": "",
+        "error_analysis": "",
+        "run_id": "",
+        "run_ids": [],
+        "trace_path": "",
+        "asserts": [{"name": "worker_exit", "ok": False, "detail": detail}],
+        "failures": [f"worker_exit: {detail}"],
+        "stderr_tail": "",
+    }
+
+
+def run_case_isolated(
+    case: dict,
+    timeout: int,
+    worker=_case_worker,
+) -> dict:
+    """在独立子进程中执行用例,超时 terminate 并返回 FAIL(timeout)。
+
+    Args:
+        case: 用例字典（必须可 pickle）。
+        timeout: 超时秒数。
+        worker: 子进程入口,默认 _case_worker;测试可注入阻塞函数。
+
+    Returns:
+        子进程返回的结构化结果,或超时 / 异常退出时构造的 FAIL 结果。
+    """
+    start = time.perf_counter()
+    ctx = mp.get_context("spawn")
+    result_queue = ctx.Queue()
+    process = ctx.Process(target=worker, args=(case, result_queue))
+    process.start()
+
+    # 必须边等子进程边读队列:若先 join 再 get,子进程退出时 flush 队列的
+    # feeder 线程会阻塞在写满的管道上(Windows 约 4KB),而父进程在等它退出,
+    # 形成死锁,最终被误判为 case_timeout。这里用带截止时间的轮询读取。
+    deadline = start + timeout
+    result = None
+    while True:
+        remaining = deadline - time.perf_counter()
+        if remaining <= 0:
+            break
+        try:
+            result = result_queue.get(timeout=min(remaining, 0.5))
+            break
+        except queue_module.Empty:
+            if not process.is_alive():
+                # 子进程已退出:数据可能还缓冲在管道里,再做一次短读兜底
+                try:
+                    result = result_queue.get(timeout=1.0)
+                except queue_module.Empty:
+                    pass
+                break
+
+    if result is not None:
+        process.join(5)
+        if process.is_alive():
+            process.terminate()
+            process.join()
+        result_queue.close()
+        result_queue.join_thread()
+        return result
+
+    # 走到这里:要么超时,要么子进程未返回结果就退出
+    if process.is_alive():
+        process.terminate()
+        process.join(5)
+        if process.is_alive():
+            process.kill()
+            process.join()
+        result_queue.close()
+        result_queue.join_thread()
+        return _timeout_result(case, timeout)
+
+    duration_ms = int((time.perf_counter() - start) * 1000)
+    result_queue.close()
+    result_queue.join_thread()
+    return _crash_result(case, process.exitcode, duration_ms)
+
+
+def _should_skip(case: dict) -> bool:
+    """用例声明 skip_unless_env 且该环境变量未置 1 时返回 True。"""
+    env_name = case.get("skip_unless_env")
+    if not env_name:
+        return False
+    return str(os.getenv(env_name, "")).strip().lower() not in ("1", "true", "yes")
+
+
+def _skip_result(case: dict) -> dict:
+    """构造 SKIP 结果：不执行、不算失败、不参与 exit code。"""
+    reason = f"缺少环境变量 {case.get('skip_unless_env')}=1"
+    return {
+        "id": case.get("id", ""),
+        "group": case.get("group", "general"),
+        "status": "SKIP",
+        "result": "SKIP",
+        "duration_ms": 0,
+        "iteration": None,
+        "charts": [],
+        "final_answer": "",
+        "error_analysis": "",
+        "run_id": "",
+        "run_ids": [],
+        "trace_path": "",
+        "asserts": [{"name": "skip", "ok": True, "detail": reason}],
+        "failures": [],
+        "stderr_tail": "",
+        "skip_reason": reason,
+    }
+
+
+def _exit_code(results: list[dict]) -> int:
+    """只有确定性断言失败返回 1;全部 PASS / SKIP 返回 0。"""
+    return 1 if any(r.get("status") == "FAIL" for r in results) else 0
+
+
+def _git_sha() -> str:
+    """读取当前 HEAD sha;失败（非 git 仓库等）返回 "unknown"。"""
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=PROJECT_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    sha = proc.stdout.strip()
+    return sha if proc.returncode == 0 and sha else "unknown"
 
 
 def print_table(results: list[dict]) -> None:
-    """打印结果表格：id / 结果 / 耗时 / 失败原因。
-
-    参数：
-        results: run_one 返回的结果字典列表。
-    """
-    # 列宽：id 取实际最长,结果列固定 6,耗时列 10
+    """打印结果表格：id / 分组 / 结果 / 耗时 / 失败原因。"""
     id_width = max((len(r["id"]) for r in results), default=10)
-    header = f"{'用例 id':<{id_width}}  {'结果':<6}  {'耗时':>8}  失败原因"
+    group_width = max((len(str(r.get("group", ""))) for r in results), default=5)
+    header = (
+        f"{'用例 id':<{id_width}}  {'分组':<{group_width}}  {'结果':<6}  "
+        f"{'耗时':>8}  失败原因"
+    )
     print("\n" + header)
     print("-" * len(header))
     for r in results:
         reason = "; ".join(r["failures"]) if r["failures"] else "-"
-        print(f"{r['id']:<{id_width}}  {r['result']:<6}  {r['duration_ms']:>6}ms  {reason}")
+        print(
+            f"{r['id']:<{id_width}}  {str(r.get('group', '')):<{group_width}}  "
+            f"{r['status']:<6}  {r['duration_ms']:>6}ms  {reason}"
+        )
 
 
-def apply_judge(results: list[dict]) -> float | None:
-    """对每条结果的 report.md 汇总正文打分,把得分挂到结果 dict 上。
+def apply_judge(results: list[dict]) -> dict:
+    """对每条结果的 report.md 汇总正文打分,返回 {"average", "cases"}。
 
-    参数:
-        results: run_one 返回的结果列表(需含 run_id / question)。
+    Args:
+        results: run_one 返回的结果列表（需含 run_id / question）。
 
-    返回:
-        所有成功判分用例的均分;全部失败(或报告缺失)时返回 None。
+    Returns:
+        judge 明细;全部失败或报告缺失时 average 为 None。
 
     为什么单独放在这里:
         判分是「展示性」能力,失败绝不能影响 PASS/FAIL;所有异常都被吞掉。
     """
     try:
-        # 延迟导入:未启用 --judge 时不加载 judge / LLM 依赖
         from judge import judge_report
     except Exception as exc:
         print(f"[eval] judge 模块加载失败,跳过判分: {exc}", file=sys.stderr)
-        return None
+        return {"average": None, "cases": {}}
 
     averages: list[float] = []
+    details: dict[str, dict | None] = {}
     for result in results:
         run_id = result.get("run_id") or ""
         report_path = OUTPUT_DIR / "runs" / run_id / "report.md" if run_id else None
         if not report_path or not report_path.is_file():
-            result["judge"] = None
+            details[result["id"]] = None
             continue
         try:
             score = judge_report(
@@ -458,35 +906,60 @@ def apply_judge(results: list[dict]) -> float | None:
         except Exception as exc:
             print(f"[eval] 判分异常(已忽略): {type(exc).__name__}: {exc}", file=sys.stderr)
             score = None
-        result["judge"] = score
+        details[result["id"]] = score
         if score:
             averages.append(float(score["average"]))
 
-    return round(sum(averages) / len(averages), 2) if averages else None
+    average = round(sum(averages) / len(averages), 2) if averages else None
+    return {"average": average, "cases": details}
 
 
-def write_report(results: list[dict], judge_average: float | None = None) -> Path:
+def write_report(
+    results: list[dict],
+    meta: dict | None = None,
+    judge: dict | None = None,
+) -> Path:
     """把完整评估报告写到 outputs/eval/eval_report_<时间戳>.json。
 
-    参数：
+    Args:
         results: 全部用例的结果字典列表。
+        meta: 运行元信息（git_sha / model / python / started_at / finished_at）。
+        judge: --judge 的明细;None 表示未启用。
 
-    返回：
+    Returns:
         报告文件的 Path。
-
-    为什么单独用 eval/ 子目录:eval_report_*.json 历史上和 runs/、traces/、
-    状态文件混在 outputs 根目录,40+ 份报告很难定位;独立子目录后根目录只剩
-    runs/ / traces/ / eval/ / reports/ / legacy/ 与 5 个状态文件,一目了然。
     """
+    meta = meta or {}
     eval_dir = OUTPUT_DIR / "eval"
     eval_dir.mkdir(parents=True, exist_ok=True)
+
+    passed = sum(1 for r in results if r.get("status") == "PASS")
+    failed = sum(1 for r in results if r.get("status") == "FAIL")
+    skipped = sum(1 for r in results if r.get("status") == "SKIP")
+    total_duration = sum(int(r.get("duration_ms") or 0) for r in results)
+
     report = {
         "timestamp": datetime.now().isoformat(timespec="seconds"),
+        "git_sha": meta.get("git_sha", "unknown"),
+        "model": meta.get("model", "unknown"),
+        "python": meta.get("python", platform.python_version()),
+        "started_at": meta.get("started_at", ""),
+        "finished_at": meta.get("finished_at", ""),
+        "duration_ms": meta.get("duration_ms", total_duration),
+        "summary": {
+            "passed": passed,
+            "failed": failed,
+            "skipped": skipped,
+            "total": len(results),
+            "duration_ms": total_duration,
+        },
+        # 旧字段保留,便于既有脚本读取
         "total": len(results),
-        "passed": sum(1 for r in results if r["result"] == "PASS"),
-        "failed": sum(1 for r in results if r["result"] == "FAIL"),
-        # --judge 启用时才有值;判分失败不影响 passed / failed
-        "judge_average": judge_average,
+        "passed": passed,
+        "failed": failed,
+        "skipped": skipped,
+        "judge_average": (judge or {}).get("average"),
+        "judge": judge,
         "cases": results,
     }
     report_path = eval_dir / f"eval_report_{datetime.now():%Y%m%d_%H%M%S}.json"
@@ -499,15 +972,22 @@ def write_report(results: list[dict], judge_average: float | None = None) -> Pat
 def main() -> int:
     """评估主入口：解析参数、加载用例、逐条执行、输出表格与报告、返回 exit code。
 
-    返回：
-        0 = 全部通过;1 = 存在失败用例(供 CI 判断)。
+    Returns:
+        0 = 全部通过 / 全部跳过;1 = 存在确定性断言失败（供 CI 判断）。
     """
     parser = argparse.ArgumentParser(description="数据分析 Agent 回归评估")
-    parser.add_argument("--only", default=None, help="只运行指定 id 的单条用例")
+    parser.add_argument("--case", default=None, help="只运行指定 id 的单条用例")
+    parser.add_argument("--only", default=None, help="--case 的旧别名")
+    parser.add_argument(
+        "--group",
+        action="append",
+        default=None,
+        help="只运行指定分组,可重复传（numeric/multiturn/injection/robustness/recovery/db）",
+    )
     parser.add_argument(
         "--cases",
         default=None,
-        help="用例文件路径,默认 eval/cases.json;可传 domains/ecommerce/eval/cases.json 等领域包用例",
+        help="用例文件路径,默认 eval/cases.json;可传 domains/ecommerce/eval/cases.json",
     )
     parser.add_argument(
         "--verbose", action="store_true", help="失败时打印 final_answer / error_analysis"
@@ -515,14 +995,16 @@ def main() -> int:
     parser.add_argument(
         "--judge",
         action="store_true",
-        help="启用 LLM-as-judge 对 report.md 汇总正文打分(默认关闭,失败不影响 PASS/FAIL)",
+        help="启用 LLM-as-judge 打分(默认关闭,结果单独写入 report['judge'],不影响 PASS/FAIL)",
     )
     args = parser.parse_args()
 
-    # --cases 允许相对路径:先 resolve 成绝对路径,显示时再尽量相对项目根,
-    # 否则外部路径会在 relative_to 处抛 ValueError
+    started_at = datetime.now().isoformat(timespec="seconds")
+    total_start = time.perf_counter()
+
     cases_path = Path(args.cases).resolve() if args.cases else None
-    cases = load_cases(cases_path, args.only)
+    case_id = args.case or args.only
+    cases = load_cases(cases_path, case_id, args.group)
     if cases_path is None:
         path_display = str(CASES_PATH.relative_to(PROJECT_ROOT))
     else:
@@ -530,43 +1012,70 @@ def main() -> int:
             path_display = str(cases_path.relative_to(PROJECT_ROOT))
         except ValueError:
             path_display = str(cases_path)
-    print(f"[eval] 用例文件: {path_display};共加载 {len(cases)} 条")
+    groups_display = sorted({c.get("group", "general") for c in cases})
+    print(
+        f"[eval] 用例文件: {path_display};共加载 {len(cases)} 条;"
+        f"分组: {', '.join(groups_display)}"
+    )
 
     # 领域包用例:cases 文件位于 domains/<name>/eval/,数据在 domains/<name>/examples/
     pack_dir = cases_path.parent.parent if cases_path else None
+    timeout = _case_timeout()
+    print(f"[eval] 单条超时: {timeout}s;数据目录: {DATA_DIR}")
 
     results: list[dict] = []
     for index, case in enumerate(cases, 1):
         case_id = case["id"]
+        if _should_skip(case):
+            result = _skip_result(case)
+            results.append(result)
+            print(f"[{index}/{len(cases)}] 跳过 {case_id}: {result['skip_reason']}")
+            continue
+
         # 每条用例的数据文件即用即清:用例之间互不残留,缺表负例的前提才成立;
         # 只删本次复制的,用户原有文件绝不动
         staged_files = _stage_case_datasets(case, pack_dir)
         try:
-            print(f"[{index}/{len(cases)}] 运行 {case_id}: {case['question']!r}")
-            result = run_one(case, args.verbose)
+            print(f"[{index}/{len(cases)}] 运行 {case_id}: {case.get('question', case.get('turns'))!r}")
+            result = run_case_isolated(case, timeout)
         finally:
             _cleanup_staged_datasets(staged_files)
         results.append(result)
-        # 每条结果即时输出一行,长耗时用例也能看到进度
-        print(f"    -> {result['result']}  {result['duration_ms']}ms")
+        print(f"    -> {result['status']}  {result['duration_ms']}ms")
 
-    # 汇总表格
+        if args.verbose and result["status"] == "FAIL":
+            print(f"\n--- [{case_id}] final_answer ---")
+            print(result["final_answer"] or "(空)")
+            print(f"--- [{case_id}] error_analysis ---")
+            print(result["error_analysis"] or "(空)")
+            print(f"--- [{case_id}] stderr_tail ---")
+            print(result["stderr_tail"] or "(空)")
+
     print_table(results)
 
-    # LLM-as-judge(默认关闭):只写均分,不参与 PASS/FAIL 判定
-    judge_average: float | None = None
+    judge = None
     if args.judge:
-        judge_average = apply_judge(results)
-        print(f"[eval] judge 均分: {judge_average if judge_average is not None else '不可用'}")
+        judge = apply_judge(results)
+        print(f"[eval] judge 均分: {judge['average'] if judge['average'] is not None else '不可用'}")
 
-    # 落盘报告
-    report_path = write_report(results, judge_average)
-    passed = sum(1 for r in results if r["result"] == "PASS")
-    failed = len(results) - passed
-    print(f"\n[eval] 通过 {passed}/{len(results)},失败 {failed}")
+    finished_at = datetime.now().isoformat(timespec="seconds")
+    meta = {
+        "git_sha": _git_sha(),
+        "model": os.getenv("LLM_MODEL", "unknown"),
+        "python": platform.python_version(),
+        "started_at": started_at,
+        "finished_at": finished_at,
+        "duration_ms": int((time.perf_counter() - total_start) * 1000),
+    }
+    report_path = write_report(results, meta, judge)
+
+    passed = sum(1 for r in results if r["status"] == "PASS")
+    failed = sum(1 for r in results if r["status"] == "FAIL")
+    skipped = sum(1 for r in results if r["status"] == "SKIP")
+    print(f"\n[eval] 通过 {passed}/{len(results)},失败 {failed},跳过 {skipped}")
     print(f"[eval] 完整报告: {report_path}")
 
-    return 0 if failed == 0 else 1
+    return _exit_code(results)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,30 @@
+# 不进镜像:本地虚拟环境、运行产物、数据、缓存、密钥
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# 运行产物与数据运行时挂载,不打进镜像
+outputs/
+data/
+
+# 检查点 / 缓存数据库不进镜像
+*.sqlite
+*.sqlite-journal
+
+# 文档截图体积大,不需要进服务镜像
+docs/images/
+
+# 版本控制与本地配置
+.git/
+.gitignore
+.env
+.env.*
+!.env.example
+
+# IDE
+.vscode/
+.idea/
+.trae/

@@ -29,23 +29,21 @@ python web/run.py         # http://127.0.0.1:8000
 
 ## VPS / 云主机(Docker Compose)
 
-> 需要自行提供项目根目录 Dockerfile;以下 compose 片段仅示例如何挂载 Docker socket 起服务,不构成一键部署。
+> 仓库根目录已提供 `Dockerfile` 与 `compose.yml`,直接 `docker compose up -d` 即可起服务;
+> 首次运行会自动构建沙箱镜像(`sandbox/Dockerfile`)。
 
-沙箱依赖宿主机的 Docker,容器内必须挂载 Docker socket:
+沙箱依赖宿主机的 Docker:`compose.yml` 已挂载 `/var/run/docker.sock` 与宿主 `docker` 可执行文件
+(本镜像不安装 docker CLI)。关键挂载:
 
 ```yaml
-services:
-  app:
-    build: .
-    ports:
-      - "8000:8000"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - ./outputs:/app/outputs
-      - ./data:/app/data
-    env_file:
-      - .env
+volumes:
+  - ./outputs:/app/outputs          # 运行产物持久化
+  - ./data:/app/data                # 数据源
+  - /var/run/docker.sock:/var/run/docker.sock   # 调用宿主 Docker 起沙箱
+  - /usr/bin/docker:/usr/bin/docker:ro           # 宿主 docker CLI(不装进镜像)
 ```
+
+完整 `compose.yml` 见仓库根目录。
 
 > **风险提示**:挂载 `/var/run/docker.sock` 等于把宿主机 Docker 的 root 权限交给容器。
 > 容器内的进程可以创建特权容器、挂载宿主机根目录。仅在可信环境这样做;

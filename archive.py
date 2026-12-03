@@ -61,6 +61,7 @@ from validate import validate_report, validate_result
 # 输出根目录与运行归档目录：所有产物(报告 / 运行归档 / trace)都在 outputs/ 下
 
 from common import *
+from sandbox import STAGING_DIR_NAME
 import db_connections
 
 __all__ = [
@@ -108,6 +109,27 @@ def _archive_db_source(run_id: str, dataset: str, run_dir: Path) -> dict | None:
     return db_query
 
 
+def _cleanup_empty_staging(source: Path) -> None:
+    """图表移动后删除已清空的本次 staging 执行目录。
+
+    Args:
+        source: 移动前的图表路径(仅处理 outputs/_staging/<exec_id>/ 直属文件)。
+
+    Returns:
+        None;目录非空或删除失败时保留现场,不递归删除其他产物。
+    """
+    try:
+        relative_parent = source.parent.relative_to(OUTPUT_DIR / STAGING_DIR_NAME)
+    except ValueError:
+        return
+    if len(relative_parent.parts) != 1:
+        return
+    try:
+        source.parent.rmdir()
+    except OSError:
+        pass
+
+
 def _archive_charts(run_id: str, charts: list[str]) -> tuple[list[str], list[str]]:
     """把本次图表「移动」到 outputs/runs/<run_id>/charts/,返回新路径与警告。
 
@@ -142,6 +164,7 @@ def _archive_charts(run_id: str, charts: list[str]) -> tuple[list[str], list[str
             dest = chart_dir / f"{source.stem}_{index}{source.suffix}"
         shutil.move(str(source), str(dest))
         moved.append(f"runs/{run_id}/charts/{dest.name}")
+        _cleanup_empty_staging(source)
     return moved, warnings
 
 

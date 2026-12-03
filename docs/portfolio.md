@@ -9,7 +9,7 @@
 ## 我的角色
 
 独立完成从需求拆解到交付:LangGraph 状态图与检查点、沙箱封装、FastAPI + SSE 单页、审批风险分级、
-会话删除与审计、离线测试与 8 条端到端回归用例,以及这套演示 / 作品集文档。
+会话删除与审计、离线测试与端到端回归用例(数量见 [metrics.md](metrics.md)),以及这套演示 / 作品集文档。
 
 ## 技术栈
 
@@ -20,15 +20,15 @@ SQLite · pytest。
 
 **1. 问题:模型爱编数字。做法:代码只在沙箱跑,报告写数据指纹。**
 执行结果先落 `outputs/runs/run_id/`,报告标注 `文件名@sha256 前 12 位`、行数与编码;
-汇总节点只允许引用执行输出里的数字,越界数字进警告。结果:111 条离线测试全绿,8 条端到端用例 8/8。
+汇总节点只允许引用执行输出里的数字,越界数字进警告。结果:离线测试与端到端回归全部通过,数量见 [metrics.md](metrics.md)。
 
 **2. 问题:每轮审批三次点击会让人放弃审批。做法:确定性风险分级。**
 按「信任 + 高风险词 + PII 列 + 文件 > 50MB」判定 auto / confirm,auto 不弹卡但写审计;
-策略异常一律回退人工。结果:31 次决策中 auto 占 16.1%,高风险问题仍被拦回确认。
+策略异常一律回退人工。结果:auto 放行常规只读聚合,高风险问题仍拦回确认;审批分布见 [metrics.md](metrics.md)。
 
 **3. 问题:分析过程不可观测、数据删不干净。做法:运行索引 + trace + 级联删除。**
 每次运行写 `index.jsonl` 与节点耗时;删除会话时检查点、会话索引、trace、run 归档一起删,
-审批审计只脱敏问题文本。结果:已归档 78 次运行,单轮沙箱耗时中位 2.7 秒,删除可从审计表复查。
+审批审计只脱敏问题文本。结果:运行归档数与沙箱耗时见 [metrics.md](metrics.md),删除可从审计表复查。
 
 ## 最难的一个取舍
 
@@ -54,4 +54,4 @@ Built a local, single-user data-analysis agent that turns a Chinese question int
 The LLM only plans and writes pandas code; all generated code runs in a network-isolated Docker sandbox.
 Every report carries a data fingerprint, execution code, and raw stdout, so each number can be traced back.
 A deterministic approval policy keeps risky operations human-gated while auto-passing routine read-only queries.
-It ships with 111 offline tests, an 8/8 end-to-end eval, a one-command bootstrap, and a three-minute demo.
+It ships with offline tests and an end-to-end eval (counts in [metrics.md](metrics.md)), a one-command bootstrap, and a three-minute demo.

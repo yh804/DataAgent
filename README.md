@@ -3,7 +3,7 @@
 **用一句自然语言,产出可复现的数据分析报告——AI 生成的代码只在 Docker 沙箱里执行。**
 
 <!-- hero:start -->
-**312** 个离线单元测试 · **2/9 (22.2%)** 回归用例通过 · 单轮沙箱耗时中位 **6.4 s** · **5** 个入口
+**331** 个离线单元测试 · **21/26 (80.8%)** 回归用例通过 · 单轮沙箱耗时中位 **1.7 s** · **5** 个入口
 <!-- hero:end -->
 
 > 定位:**本地单用户工具**。只绑定 `127.0.0.1`,不做公网部署、不做鉴权、不做多租户。
@@ -125,6 +125,10 @@ python web/run.py                        # 浏览器打开 http://127.0.0.1:8000
 | `MYSQL_QUERY_TIMEOUT_MS` | `30000` | MySQL 单条 SQL 超时毫秒数(1000~300000) |
 | `DB_QUERY_TIMEOUT_SECONDS` | `30` | SQLite 单条查询超时秒数 |
 
+> 完整配置项(含 `SANDBOX_IMAGE` / `SANDBOX_RUN_AS_ROOT` / `DOMAIN_PACK` / `EVAL_CASE_TIMEOUT` /
+> `DB_GUARD_TIMEOUT_SECONDS` / `DB_CACHE_MAX_MB` 等)及每个默认值的代码出处(file:line)见
+> [docs/configuration.md](docs/configuration.md)。
+
 > 结构化输出使用 `method="function_calling"`:DeepSeek 不支持 `json_schema` 形式,
 > 且 `deepseek-flash` 等思考模型不支持强制 `tool_choice`,因此模型选择 `deepseek-chat`。
 
@@ -201,8 +205,9 @@ python ask_db.py "examples/ecommerce.db" "按渠道统计 GMV,并列出 Top5 商
 ### 本地 / VPS / 平台限制
 
 - 本地:`python web/run.py`,`.env` 配 Key 即可。
-- VPS:需要自行提供 Dockerfile 与 compose 配置;运行时必须挂载 `/var/run/docker.sock`——
-  这等于把宿主机 Docker 的 root 权限交给容器,仅限可信环境。
+- VPS:仓库根目录已提供 `Dockerfile` 与 `compose.yml`(见 [部署说明](docs/deploy.md));
+  运行时必须挂载 `/var/run/docker.sock`——这等于把宿主机 Docker 的 root 权限交给容器,
+  **仅限本机 / 可信内网自用**,公网部署请改用 E2B 或独立沙箱主机。
 - Render / Railway / GitHub Pages 无法运行 Docker 沙箱,只能看静态页;
   需要代码执行时把 `SANDBOX_BACKEND` 切到 `e2b`(已有开关)。
 - 公网部署建议**强制 BYOK + 按 IP 限流**(例如每分钟 N 次),否则服务端 Key 会被刷。
@@ -214,30 +219,13 @@ python ask_db.py "examples/ecommerce.db" "按渠道统计 GMV,并列出 Top5 商
 ## 实测数据
 
 <!-- metrics:start -->
-| 指标 | 数值 | 口径 |
-|---|---|---|
-| 单元测试 | 312 passed / 3 skipped | `pytest -q`(2026-11-30) |
-| 回归评估 | 2/9 (22.2%) | 最新 eval_report_20261130_214144.json(2026-11-30T21:41:44) |
-| 运行总数 / 成功率 | 9 / 100.0% | `outputs/index.jsonl` 的 status(只记录完成归档的运行) |
-| 单轮沙箱耗时 | p50 6.4 s / 均值 5.2 s | index.jsonl 的 duration_ms(非空样本 9 条) |
-| token 均值 | 8,604 | index.jsonl 的 token_used(跳过 null,样本 9 条) |
-| 审批决策 | 84 次:auto 7 (8.3%) / confirm 77 (91.7%) | `outputs/approvals.jsonl` 的 level(auto / confirm)占比 |
-| 人工拒绝 | 4 | decided_by=human 且 action=reject |
-| 会话数 / 已删除 | 7 / 19 | sessions.jsonl / deletions.jsonl 去重 thread_id |
-
-**测量口径**
-
-- 机器: Windows 11 (AMD64);Python 3.13.9
-- Docker: 29.8.2
-- 模型: deepseek-chat(通过 OpenAI 兼容接口调用)
-- 样本量: runs 9 条 / approvals 84 条 / sessions 7 条 / eval 9 条 / tests 0 条
-- 生成方式: `python scripts/collect_metrics.py --with-tests`(不调 LLM、不起容器、不联网)
-
-完整指标与说明见 [docs/metrics.md](docs/metrics.md)。
+- 单元测试:**331** 个(`pytest --collect-only -q`)
+- 回归评估:**21/24**,2 条默认 skip(最新 eval_report_20261204_003158.json)
+- 最后刷新:**2026-12-04**
 <!-- metrics:end -->
 
-> 数字由 `scripts/collect_metrics.py` 从 `outputs/` 与 pytest 收集结果生成,不手写、不估算。
-> 单轮耗时是**沙箱执行耗时**的中位数,不含 LLM 规划与审批等待,因此比端到端墙钟小。
+> 完整指标表与口径见 [docs/metrics.md](docs/metrics.md);端到端逐条结果见 `outputs/eval/eval_report_*.json`。
+> 数字由 `scripts/collect_metrics.py` 从 `outputs/` 与 pytest 收集结果生成,不手写、不估算;单轮耗时是沙箱执行耗时的中位数,不含 LLM 规划与审批等待。
 
 ---
 
@@ -264,6 +252,7 @@ python ask_db.py "examples/ecommerce.db" "按渠道统计 GMV,并列出 Top5 商
 
 ```text
 model/
+├── .github/workflows/ # CI(pytest / smoke / eval)
 ├── main.py            # 图装配与运行时入口(build_graph / run_agent / resume_agent)
 ├── common.py          # 节点共享:预算、问题解析、数据集绑定、交付意图
 ├── archive.py         # 运行归档:result.json / report.md / 图表 / index.jsonl
@@ -287,13 +276,20 @@ model/
 ├── ask_db.py          # SQLite 自然语言查询 CLI
 ├── stats.py           # 确定性统计计算(scipy / statsmodels)
 ├── db.py              # SQLite 只读访问 + SQL 安全校验
+├── db_adapter.py      # MySQL / SQLite 统一查询适配与超时
+├── db_cache.py        # 只读查询结果缓存(TTL / 容量上限)
+├── db_connections.py  # 连接元数据登记(凭据分离存 outputs/db_credentials.json,权限 600)
+├── db_guard.py        # SQL 只读校验、行数上限与安全重写
+├── db_glossary.py     # 数据库业务名词口径
+├── db_semantics.py    # 数据库表 / 列语义描述
+├── domains/           # 领域包(指标 / 口径 / 模板),planner 按需加载
 ├── eval/
-│   ├── cases.json     # 8 条回归用例
+│   ├── cases.json     # 26 条回归用例(24 执行 + 2 db 默认 skip)
 │   ├── judge.py       # LLM-as-judge(默认关闭)
 │   └── run_eval.py    # 回归执行器(exit 0/1,--judge 开关)
 ├── web/
 │   ├── app.py         # FastAPI 装配 + 共享状态/信号量
-│   ├── routers/       # 端点按资源拆分:datasets / sessions / runs
+│   ├── routers/       # 端点按资源拆分:databases / datasets / sessions / runs
 │   ├── approval_policy.py  # 审批风险分级(确定性规则,不调 LLM)
 │   ├── events.py      # 进度回调 → asyncio 队列桥接
 │   ├── run.py         # 启动入口(workers=1,127.0.0.1:8000)
@@ -354,7 +350,7 @@ iteration ≥ 3 → 结束;否则重试」路由,重试时把上一轮 `error_an
 并把 `approvals.jsonl` 中该会话的 question 置空、标记 `redacted: true`,同时写
 `outputs/deletions.jsonl` 审计行。
 
-**评估**:8 条用例覆盖发现、统计、分组、图表、缺失文件、意图不明、报告章节等场景;任一失败 exit 1。
+**评估**:26 条用例(24 执行 + 2 db 默认 skip)覆盖发现、统计、分组、图表、多轮、注入、鲁棒性、失败恢复等场景;任一失败 exit 1。
 
 ---
 
@@ -376,13 +372,13 @@ iteration ≥ 3 → 结束;否则重试」路由,重试时把上一轮 `error_an
 ## 怎么验证
 
 ```bash
-python -m pytest -q                 # 离线单元测试(312 passed / 3 skipped,本机约 65 s)
-python eval/run_eval.py             # 9 条端到端回归(需 Docker + LLM)
+python -m pytest -q                 # 离线单元测试(数量见 docs/metrics.md)
+python eval/run_eval.py             # 端到端回归(26 条:24 执行 + 2 db 默认 skip;需 Docker + LLM)
 python scripts/smoke.py             # 冒烟自检(无需 Docker / LLM)
 ```
 
-当前结果(2026-11-30):单元测试 **312 passed / 3 skipped**,回归 **2/9**,
-`scripts/smoke.py` 全部通过。逐条结果与失败原因见 [2026-11-30 验收报告](docs/acceptance-2026-11-30.md)。
+当前结果见上方「实测数据」与 [docs/metrics.md](docs/metrics.md)(数字由脚本生成,不手写);
+逐条结果与失败原因见 [验收报告](docs/acceptance-2026-11-30.md)。
 
 ---
 

@@ -3,7 +3,7 @@
 设计目标:
     1. 所有数字都来自真实产物(outputs/*.jsonl、最新 eval 报告、pytest 收集结果),
        不调 LLM、不起容器、不访问网络;
-    2. 缺文件时不报错:对应指标记为 None,文档渲染为"暂无数据",退出码 0;
+    2. 缺文件时不报错:对应指标记为 None,文档渲染为"NO_DATA",退出码 0;
     3. README 只替换 <!-- metrics:start --> 与 <!-- metrics:end --> 之间的内容
        (以及顶部 <!-- hero:start --> / <!-- hero:end --> 的四数字摘要),
        其余文本一字不动。
@@ -46,6 +46,9 @@ METRICS_START = "<!-- metrics:start -->"
 METRICS_END = "<!-- metrics:end -->"
 HERO_START = "<!-- hero:start -->"
 HERO_END = "<!-- hero:end -->"
+
+# 缺数据时的占位符;用 "—" 而非中文,避免在产物里留下易被误判为过期数字的文案
+NO_DATA = "—"
 
 # 五个真实入口:chat / analyze / ask_stats / ask_db / web
 ENTRY_FILES = ("chat.py", "analyze.py", "ask_stats.py", "ask_db.py", "web/run.py")
@@ -217,6 +220,7 @@ def compute_metrics(outputs_dir: Path, tests_collected: int | None = None) -> di
                 "total": int(eval_report["total"]),
                 "passed": int(eval_report.get("passed") or 0),
                 "failed": int(eval_report.get("failed") or 0),
+                "skipped": int(eval_report.get("skipped") or 0),
                 "timestamp": str(eval_report.get("timestamp") or ""),
                 "file": str(eval_report.get("_file") or ""),
             }
@@ -262,20 +266,20 @@ def compute_metrics(outputs_dir: Path, tests_collected: int | None = None) -> di
 # ---------- 渲染 ----------
 
 def _fmt_int(value: int | None) -> str:
-    return f"{value:,}" if value is not None else "暂无数据"
+    return f"{value:,}" if value is not None else "NO_DATA"
 
 
 def _fmt_pct(value: float | None) -> str:
-    return f"{value * 100:.1f}%" if value is not None else "暂无数据"
+    return f"{value * 100:.1f}%" if value is not None else "NO_DATA"
 
 
 def _fmt_seconds(ms: float | None) -> str:
-    return f"{ms / 1000:.1f} s" if ms is not None else "暂无数据"
+    return f"{ms / 1000:.1f} s" if ms is not None else "NO_DATA"
 
 
 def _fmt_number(value: float | None, digits: int = 0) -> str:
     if value is None:
-        return "暂无数据"
+        return "NO_DATA"
     if digits == 0:
         return f"{value:,.0f}"
     return f"{value:,.{digits}f}"
@@ -284,11 +288,11 @@ def _fmt_number(value: float | None, digits: int = 0) -> str:
 def render_hero(metrics: dict) -> str:
     """README 顶部一行四数字摘要,所有值来自同一份 metrics。"""
     tests = metrics["tests"]["collected"]
-    tests_text = f"{tests}" if tests else "暂无数据"
+    tests_text = f"{tests}" if tests else "NO_DATA"
     if metrics["eval"]:
         eval_text = f"{metrics['eval']['passed']}/{metrics['eval']['total']} ({_fmt_pct(metrics['eval']['passed'] / max(metrics['eval']['total'], 1))})"
     else:
-        eval_text = "暂无数据"
+        eval_text = "NO_DATA"
     duration_text = _fmt_seconds(metrics["runs"]["duration_p50_ms"])
     entries_text = f"{metrics['entries']}"
     return (
@@ -306,13 +310,17 @@ def render_metrics_table(metrics: dict) -> list[str]:
     sessions = metrics["sessions"]
 
     if eval_info:
+        # 分母用「实际执行数」(total - skipped):db 用例默认 skip 不应拉低通过率,
+        # skip 数单独标注,避免把「跳过」误读成「失败」。
+        executed = max(eval_info["total"] - eval_info["skipped"], 0) or eval_info["total"]
+        skip_note = f",{eval_info['skipped']} 条 skip" if eval_info["skipped"] else ""
         eval_text = (
-            f"{eval_info['passed']}/{eval_info['total']} "
-            f"({_fmt_pct(eval_info['passed'] / max(eval_info['total'], 1))})"
+            f"{eval_info['passed']}/{executed} "
+            f"({_fmt_pct(eval_info['passed'] / max(executed, 1))}{skip_note})"
         )
         eval_note = f"最新 {eval_info['file']}({eval_info['timestamp']})"
     else:
-        eval_text = "暂无数据"
+        eval_text = NO_DATA
         eval_note = "尚无 outputs/eval/eval_report_*.json"
 
     if approvals["total"]:
@@ -321,18 +329,18 @@ def render_metrics_table(metrics: dict) -> list[str]:
             f" / confirm {approvals['confirm']} ({_fmt_pct(approvals['confirm_ratio'])})"
         )
     else:
-        approval_text = "暂无数据"
+        approval_text = "NO_DATA"
 
     duration_text = (
         f"p50 {_fmt_seconds(runs['duration_p50_ms'])} / 均值 {_fmt_seconds(runs['duration_mean_ms'])}"
         if runs["duration_samples"]
-        else "暂无数据"
+        else "NO_DATA"
     )
 
     return [
         "| 指标 | 数值 | 口径 |",
         "|---|---|---|",
-        f"| 单元测试 | {_fmt_int(tests)} | `pytest --collect-only -q`(--with-tests) |",
+        f"| 单元测试 | {_fmt_int(tests)} | `pytest --collect-only -q`(默认采集) |",
         f"| 回归评估 | {eval_text} | {eval_note} |",
         f"| 运行总数 / 成功率 | {_fmt_int(runs['total'])} / {_fmt_pct(runs['success_rate'])} | `outputs/index.jsonl` 的 status(只记录完成归档的运行) |",
         f"| 单轮沙箱耗时 | {duration_text} | index.jsonl 的 duration_ms(非空样本 {runs['duration_samples']} 条) |",
@@ -356,20 +364,39 @@ def render_params(metrics: dict) -> list[str]:
             f" / sessions {samples['sessions']} 条 / eval {samples['eval']} 条"
             f" / tests {samples['tests']} 条"
         ),
-        "- 生成方式: `python scripts/collect_metrics.py --with-tests`(不调 LLM、不起容器、不联网)",
+        "- 生成方式: `python scripts/collect_metrics.py`(默认采集 pytest 用例数;不调 LLM、不起容器、不联网)",
     ]
 
 
 def render_metrics_block(metrics: dict) -> str:
-    """README 的 metrics 标记块内容(不含标记本身)。"""
-    lines = render_metrics_table(metrics)
-    lines.append("")
-    lines.append("**测量口径**")
-    lines.append("")
-    lines.extend(render_params(metrics))
-    lines.append("")
-    lines.append("完整指标与说明见 [docs/metrics.md](docs/metrics.md)。")
-    return "\n".join(lines)
+    """README 的 metrics 标记块内容(不含标记本身),只放三行。
+
+    三行:测试数量(pytest 收集数)、eval 结果(passed/total 与 skip 数)、
+    最后刷新日期(用日期而非秒级时间戳,保证同一天连跑两次 README 无 diff)。
+    完整指标表与口径见 docs/metrics.md,由同一份 metrics 渲染。
+    """
+    tests = metrics["tests"]["collected"]
+    tests_text = f"**{tests}**" if tests else f"**{NO_DATA}**"
+
+    eval_info = metrics["eval"]
+    if eval_info:
+        # 分母取实际执行数(total - skipped),db 用例默认 skip 不计入通过率
+        executed = max(eval_info["total"] - eval_info["skipped"], 0) or eval_info["total"]
+        eval_text = f"**{eval_info['passed']}/{executed}**"
+        if eval_info["skipped"]:
+            eval_text += f",{eval_info['skipped']} 条默认 skip"
+        eval_text += f"(最新 {eval_info['file']})"
+    else:
+        eval_text = f"**{NO_DATA}**"
+
+    refresh_date = datetime.now().date().isoformat()
+    return "\n".join(
+        [
+            f"- 单元测试:{tests_text} 个(`pytest --collect-only -q`)",
+            f"- 回归评估:{eval_text}",
+            f"- 最后刷新:**{refresh_date}**",
+        ]
+    )
 
 
 def render_metrics_md(metrics: dict) -> str:
@@ -394,7 +421,7 @@ def render_metrics_md(metrics: dict) -> str:
         "python -m pytest -q                     # 离线单元测试",
         "python eval/run_eval.py                 # 端到端回归(需 Docker + LLM)",
         "python scripts/smoke.py                 # 冒烟自检(无需 Docker / LLM)",
-        "python scripts/collect_metrics.py --with-tests",
+        "python scripts/collect_metrics.py",
         "```",
         "",
     ]
@@ -442,9 +469,14 @@ def _display_path(path: Path) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="采集项目指标并更新文档")
     parser.add_argument(
+        "--no-tests",
+        action="store_true",
+        help="跳过 pytest --collect-only -q(默认会采集用例数,只收集不执行)",
+    )
+    parser.add_argument(
         "--with-tests",
         action="store_true",
-        help="额外跑 pytest --collect-only -q 统计用例数(只收集不执行)",
+        help="已默认开启,保留仅为向后兼容",
     )
     parser.add_argument("--no-readme", action="store_true", help="只写 docs/,不改 README")
     args = parser.parse_args(argv)
@@ -456,7 +488,8 @@ def main(argv: list[str] | None = None) -> int:
     except Exception:  # noqa: BLE001 - 缺 dotenv 时用进程环境变量即可
         pass
 
-    tests_collected = collect_test_count() if args.with_tests else None
+    # 默认采集 pytest 用例数;--no-tests 时记 None,渲染为占位符
+    tests_collected = None if args.no_tests else collect_test_count()
     metrics = compute_metrics(OUTPUTS_DIR, tests_collected)
 
     DOCS_DIR.mkdir(parents=True, exist_ok=True)

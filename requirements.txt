@@ -13,7 +13,8 @@ pydantic==2.14.1
 python-dotenv==1.2.4
 # Web 层(批次 D):FastAPI 后端 + SSE;单 worker 运行,见 web/run.py
 fastapi==0.162.0
-uvicorn==0.54.0
+# [standard] 含 websockets / httptools,SSE 与热重载需要
+uvicorn[standard]==0.54.0
 # fastapi 处理 multipart 上传的硬依赖(POST /api/datasets)
 python-multipart==0.0.32
 # 统计分析入口(ask_stats.py)使用,仅主进程需要,沙箱镜像不安装
@@ -28,8 +29,3 @@ pymysql==1.1.1
 # e2b-code-interpreter
 # 可选：仅当需要分析老式 .xls 时取消注释
 # xlrd
-
-# Web 界面（web/）
-fastapi
-uvicorn[standard]
-python-multipart
