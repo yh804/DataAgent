@@ -155,14 +155,15 @@ async def update_database(connection_id: str, payload: DatabaseIn):
 async def test_database(payload: DatabaseTestIn):
     """测试连接:返回服务器版本与耗时;已保存连接会更新 last_status。"""
     runtime = _test_runtime(payload)
-    if str(runtime.get("kind") or "mysql") == "mysql":
-        if not runtime.get("host") or not runtime.get("user") or not runtime.get("database"):
-            raise HTTPException(status_code=400, detail="主机、用户名、库名都必须填写")
+    if str(runtime.get("kind") or "mysql") == "mysql" and (
+        not runtime.get("host") or not runtime.get("user") or not runtime.get("database")
+    ):
+        raise HTTPException(status_code=400, detail="主机、用户名、库名都必须填写")
 
     try:
         adapter = get_adapter(str(runtime.get("kind") or "mysql"))
         result = await run_in_threadpool(_locked, adapter.test, runtime)
-    except Exception as exc:  # noqa: BLE001 - 连接失败必须转 400,不能 500
+    except Exception as exc:
         if payload.id and connections.is_valid_id(payload.id):
             connections.mark_status(payload.id, "error")
         raise HTTPException(status_code=400, detail=_friendly_error(exc)) from exc
@@ -239,7 +240,7 @@ async def preview_db_query(run_id: str = "", csv_name: str = "", limit: int = 20
         return {"available": False, "columns": [], "rows": [], "source": ""}
     try:
         frame = pd.read_csv(target, nrows=safe_limit)
-    except Exception as exc:  # noqa: BLE001 - 文件损坏 / 编码异常都转 400
+    except Exception as exc:
         raise HTTPException(status_code=400, detail=f"结果表读取失败: {exc}") from exc
     # to_json 统一处理 NaN / numpy 类型,保证返回值是合法 JSON
     rows = json.loads(frame.to_json(orient="records", force_ascii=False))
@@ -259,7 +260,7 @@ async def list_tables(connection_id: str):
     try:
         adapter = get_adapter(record["kind"])
         tables = await run_in_threadpool(_locked, adapter.list_tables, runtime)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise HTTPException(status_code=400, detail=_friendly_error(exc)) from exc
     return {
         "id": connection_id,
@@ -279,7 +280,7 @@ async def describe_table(connection_id: str, name: str):
         table = await run_in_threadpool(_locked, adapter.describe_table, runtime, name)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=_friendly_error(exc)) from exc
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise HTTPException(status_code=400, detail=_friendly_error(exc)) from exc
     return {"id": connection_id, "label": record["label"], "table": table}
 
@@ -310,7 +311,7 @@ async def put_semantics(connection_id: str, table: str, payload: TableSemanticsI
         described = await run_in_threadpool(_locked, adapter.describe_table, runtime, table)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=_friendly_error(exc)) from exc
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise HTTPException(status_code=400, detail=_friendly_error(exc)) from exc
 
     valid_columns = {str(item.get("name")) for item in described.get("columns") or []}

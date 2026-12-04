@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import web.app as A
-import db_connections
 from datetime import datetime
-from fastapi import APIRouter, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+
+from fastapi import APIRouter
+
+import db_connections
+import web.app as A
 
 router = APIRouter()
 
@@ -275,7 +276,7 @@ async def delete_run(run_id: str):
             A.logger.exception("删除运行归档目录失败: %s", run_id)
             raise A.HTTPException(
                 status_code=500, detail=f"删除运行归档失败: {type(exc).__name__}: {exc}"
-            )
+            ) from exc
 
         # index.jsonl:去掉 run_id 相等的行
         _, index_rows_removed = A._atomic_rewrite_jsonl(

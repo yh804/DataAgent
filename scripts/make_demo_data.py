@@ -95,7 +95,7 @@ def build_sales(rows: int, seed: int) -> pd.DataFrame:
 
     # 异常值:3 个明显不合理的金额,用于演示 IQR 异常值统计
     anomaly_idx = rng.choice(remaining, size=len(ANOMALY_VALUES), replace=False)
-    for idx, value in zip(anomaly_idx, ANOMALY_VALUES):
+    for idx, value in zip(anomaly_idx, ANOMALY_VALUES, strict=True):
         frame.loc[int(idx), "订单金额"] = value
 
     # 按日期排序让文件可肉眼浏览;索引不落盘
@@ -154,7 +154,7 @@ def main() -> int:
     print(f"       异常值: {', '.join(str(v) for v in ANOMALY_VALUES)}")
     print(f"       sha256: {_sha256(sales_path)}")
     print(f"[demo] 假用户表: {users_path.relative_to(PROJECT_ROOT)}  ({len(users)} 行)")
-    print(f"       手机号 / 邮箱均为不可达假值,仅用于演示 PII 审批理由")
+    print("       手机号 / 邮箱均为不可达假值,仅用于演示 PII 审批理由")
     print(f"       sha256: {_sha256(users_path)}")
 
     if not args.no_copy:

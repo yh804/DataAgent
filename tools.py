@@ -407,7 +407,7 @@ def _detect_header(path: Path, encoding: str) -> tuple[bool, list[str], list[str
     header_equals_first_data = (
         bool(names)
         and len(first_data) == len(names)
-        and all(column == value for column, value in zip(names, first_data))
+        and all(column == value for column, value in zip(names, first_data, strict=True))
     )
     placeholder_trigger = any(
         name == "" or name.lower().startswith("unnamed") for name in names

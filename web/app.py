@@ -37,38 +37,36 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-# main 是 Agent 核心;这里只做薄封装,不复制业务逻辑  # noqa: E402
+# main 是 Agent 核心;这里只做薄封装,不复制业务逻辑
+from fastapi import FastAPI, File, HTTPException, UploadFile  # noqa: F401  # File/UploadFile 供 web/routers 复用
+from fastapi.responses import FileResponse, StreamingResponse  # noqa: F401  # FileResponse 供 web/routers 复用
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
+
+import ask_db
+import checkpoint as checkpoint_mod  # noqa: F401  # 供 web/routers 复用
+import db_connections
+import db_glossary
+import db_guard
+import db_semantics
 import main as agent_main
-from main import (  # noqa: E402  (供测试 monkeypatch,必须在本模块命名空间可见)
+from db import DEFAULT_MAX_ROWS
+from db_adapter import AdapterError, QueryCancelled, get_adapter
+from llm import GlossaryCheck, get_llm, mask_secrets
+from main import (  # noqa: F401  # json_safe 供 web/routers 复用
     get_pending_interrupt,
     json_safe,
     load_pending_interrupt,
     resume_agent,
     run_agent,
 )
-
-import checkpoint as checkpoint_mod  # noqa: E402
-
-from fastapi import FastAPI, File, HTTPException, UploadFile  # noqa: E402
-from fastapi.responses import FileResponse, StreamingResponse  # noqa: E402
-from fastapi.staticfiles import StaticFiles  # noqa: E402
-from pydantic import BaseModel  # noqa: E402
-from starlette.concurrency import run_in_threadpool  # noqa: E402
-
-from tools import describe_dataset  # noqa: E402
-from sandbox import cleanup_stale_staging  # noqa: E402
-import ask_db  # noqa: E402
-import db_connections  # noqa: E402
-import db_glossary  # noqa: E402
-import db_guard  # noqa: E402
-import db_semantics  # noqa: E402
-from db import DEFAULT_MAX_ROWS  # noqa: E402
-from db_adapter import AdapterError, QueryCancelled, get_adapter  # noqa: E402
-from llm import GlossaryCheck, get_llm, mask_secrets  # noqa: E402
-from prompts import GLOSSARY_CHECK_PROMPT, build_glossary_user_prompt  # noqa: E402
-from web import approval_policy  # noqa: E402
-from web.events import EventBridge, sse_stream  # noqa: E402
-from web.routers.databases import DB_LOCK as DB_CONNECT_LOCK  # noqa: E402
+from prompts import GLOSSARY_CHECK_PROMPT, build_glossary_user_prompt
+from sandbox import cleanup_stale_staging
+from tools import describe_dataset
+from web import approval_policy
+from web.events import EventBridge, sse_stream
+from web.routers.databases import DB_LOCK as DB_CONNECT_LOCK
 
 logger = logging.getLogger("web.app")
 
@@ -243,7 +241,7 @@ def _session_exists(thread_id: str) -> bool:
         snapshot = agent_main._get_graph().get_state(
             {"configurable": {"thread_id": thread_id}}
         )
-    except Exception:  # noqa: BLE001 - 检查点读取失败按「不存在」处理,走全新会话
+    except Exception:
         # SQLite 被占用 / 库文件损坏等异常不该让整个提问失败,降级为全新会话更安全
         return False
     # values 为空说明没有可续跑的历史状态,按新会话处理
@@ -438,7 +436,7 @@ def _dataset_meta(name: str) -> dict:
     try:
         result = describe_dataset.invoke({"name": name})
         return result if isinstance(result, dict) else {}
-    except Exception:  # noqa: BLE001 - 元数据缺失只是少几个判定依据,不该搞挂主流程
+    except Exception:
         logger.warning("读取数据集元信息失败: %s", name)
         return {}
 
@@ -457,7 +455,7 @@ def _session_dataset(thread_id: str) -> str:
         )
         values = getattr(snapshot, "values", None) or {}
         return str(values.get("dataset_name") or "")
-    except Exception:  # noqa: BLE001
+    except Exception:
         return ""
 
 
@@ -568,7 +566,7 @@ def _checkpoint_thread_exists(thread_id: str) -> bool:
         if getattr(snapshot, "values", None):
             return True
         # 有些检查点实现把状态放在 tasks/next 上,但 LangGraph get_state.values 是主入口
-    except Exception:  # noqa: BLE001 - 检查点读取异常按「不存在」处理
+    except Exception:
         return False
     return False
 
@@ -707,7 +705,7 @@ def _backfill_db_run_id(thread_id: str, run_id: str) -> None:
         return
     try:
         db_connections.attach_run_id(query_id, run_id)
-    except Exception as exc:  # noqa: BLE001 - 审计补写失败不能影响主流程
+    except Exception as exc:
         logger.warning("补写数据库审计 run_id 失败: %s", exc)
 
 
@@ -739,7 +737,7 @@ def _detect_unknown_terms(
                 ("human", build_glossary_user_prompt(question, tables, glossary)),
             ]
         )
-    except Exception as exc:  # noqa: BLE001 - LLM 抖动不应阻断数据库问答
+    except Exception as exc:
         logger.warning("术语检查失败,按无未知词继续: %s", exc)
         return []
     if result is None:
@@ -784,7 +782,7 @@ def _explain_sql(adapter, runtime: dict, sql: str) -> str:
     try:
         with DB_CONNECT_LOCK:
             return str(explain(runtime, sql) or "").strip()
-    except Exception as exc:  # noqa: BLE001 - 校验异常按错误文本返回,由上层决定是否修复
+    except Exception as exc:
         return _friendly_db_error(exc)
 
 
@@ -814,7 +812,7 @@ def _database_table_stats(adapter, runtime: dict, tables: list[dict]) -> dict:
     try:
         with DB_CONNECT_LOCK:
             return dict(getter(runtime, tables) or {})
-    except Exception as exc:  # noqa: BLE001 - 体检是增强能力,失败不能挡住查询
+    except Exception as exc:
         logger.info("读取表规模失败,跳过执行前体检: %s", exc)
         return {}
 
@@ -1147,7 +1145,7 @@ def _prepare_database_question(
             "cached": cached,
             "warnings": warnings,
         }
-    except Exception as exc:  # noqa: BLE001 - 所有失败都要变成可读事件,不能静默
+    except Exception as exc:
         logger.warning("数据库问答失败: %s", exc)
         message = _friendly_db_error(exc)
         elapsed_ms = (
@@ -1356,7 +1354,7 @@ def _execute_question(
             _backfill_db_run_id(thread_id, state.get("run_id") or "")
             bridge.push_threadsafe({"event": "answer", "data": _answer_payload(thread_id, state, extra=db_extra)})
         _record_session(thread_id, title, state.get("run_id") or "")
-    except Exception as exc:  # noqa: BLE001 - 编程错误也要让前端看到,而不是 SSE 无声结束
+    except Exception as exc:
         # 编程错误(lint/网络/依赖)也要让前端看到,否则 SSE 无声结束用户会卡住
         logger.exception("执行提问时出错")
         bridge.push_threadsafe(
@@ -1418,7 +1416,7 @@ def _execute_approval(
             _strip_dataset_prefix(state.get("question") or "", dataset),
             state.get("run_id") or "",
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.exception("恢复审批时出错")
         bridge.push_threadsafe(
             {
@@ -1495,7 +1493,7 @@ def _docker_ok() -> bool:
             [exe, "version"], capture_output=True, timeout=2, check=False
         )
         return proc.returncode == 0
-    except Exception:  # noqa: BLE001 - 超时 / 权限 / 守护进程异常都按不可用处理
+    except Exception:
         return False
 
 
@@ -1505,7 +1503,7 @@ def _checkpointer_kind() -> str:
     if backend == "memory":
         return "memory"
     try:
-        import langgraph.checkpoint.sqlite  # noqa: F401
+        import langgraph.checkpoint.sqlite  # noqa: F401  # 探测 sqlite 检查点包是否可导入(导入即副作用)
     except ImportError:
         return "memory"
     return "sqlite"
@@ -1604,10 +1602,10 @@ def _resolve_run_dir(run_id: str) -> Path:
 
 
 # ---- 路由注册: 端点实现按资源拆到 web/routers/,这里只负责挂载 ----
-from web.routers.datasets import router as datasets_router  # noqa: E402
-from web.routers.databases import router as databases_router  # noqa: E402
-from web.routers.sessions import router as sessions_router  # noqa: E402
-from web.routers.runs import router as runs_router  # noqa: E402
+from web.routers.databases import router as databases_router
+from web.routers.datasets import router as datasets_router
+from web.routers.runs import router as runs_router
+from web.routers.sessions import router as sessions_router
 
 app.include_router(datasets_router)
 app.include_router(databases_router)

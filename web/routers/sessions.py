@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+from fastapi import APIRouter, Depends
+
 import web.app as A
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
 from llm import LLMSettings
 from web.deps import llm_override
 
@@ -73,7 +73,7 @@ async def get_session(thread_id: str):
             {"configurable": {"thread_id": thread_id}},
         )
         values = dict(getattr(snapshot, "values", None) or {})
-    except Exception:  # noqa: BLE001 - 检查点读取异常按空会话处理
+    except Exception:
         values = {}
 
     if not values and pending is None:
@@ -157,11 +157,11 @@ async def delete_session(thread_id: str):
         # 1. 检查点:失败则 500,不删任何文件
         try:
             A.agent_main._get_graph().checkpointer.delete_thread(thread_id)
-        except Exception as exc:  # noqa: BLE001 - 暴露给用户以便排查
+        except Exception as exc:
             A.logger.exception("删除检查点失败")
             raise A.HTTPException(
                 status_code=500, detail=f"删除检查点失败: {type(exc).__name__}: {exc}"
-            )
+            ) from exc
 
         # 2. sessions.jsonl:过滤掉该 thread 的所有行
         _, sessions_removed = A._atomic_rewrite_jsonl(

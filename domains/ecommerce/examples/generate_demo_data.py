@@ -312,7 +312,7 @@ def generate_orders(
         user = _pick_user(rng, users)
         # 下单日不得早于注册日：保证用户生命周期自洽
         reg_date = datetime.strptime(user["注册日期"], "%Y-%m-%d").date()
-        allowed = [(day, weight) for day, weight in zip(days, weights) if day >= reg_date]
+        allowed = [(day, weight) for day, weight in zip(days, weights, strict=True) if day >= reg_date]
         order_date, _ = rng.choices(allowed, weights=[w for _, w in allowed])[0]
 
         channel = user["注册渠道"] if rng.random() < 0.55 else rng.choice(CHANNELS)
@@ -368,12 +368,15 @@ def generate_orders(
                 order_date, time(rng.randint(8, 22), rng.randint(0, 59), rng.randint(0, 59))
             )
         ship_time: datetime | None = None
-        if status in ("已完成", "已发货") and pay_time is not None:
-            if rng.random() >= MISSING_SHIP_TIME_RATE:
-                ship_time = pay_time + timedelta(
-                    days=rng.randint(1, 3),
-                    hours=rng.randint(9, 18),
-                )
+        if (
+            status in ("已完成", "已发货")
+            and pay_time is not None
+            and rng.random() >= MISSING_SHIP_TIME_RATE
+        ):
+            ship_time = pay_time + timedelta(
+                days=rng.randint(1, 3),
+                hours=rng.randint(9, 18),
+            )
 
         refund_amount = paid_amount if status == "已退款" else 0.0
         is_refund = "是" if status in REFUNDED_STATUSES else "否"

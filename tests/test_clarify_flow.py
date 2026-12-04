@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 
 import pandas as pd
-import pytest
 from starlette.testclient import TestClient
 
 import ask_db
@@ -104,9 +103,10 @@ def _ask(thread_id: str, question: str) -> FakeBridge:
 
 
 def test_unknown_term_asks_and_does_not_generate_sql(monkeypatch, tmp_path):
-    detect = lambda *_args: [
-        {"term": "客单价", "reason": "多张表都有支付金额", "candidates": ["orders.支付金额", "refunds.支付金额"]}
-    ]
+    def detect(*_args):
+        return [
+            {"term": "客单价", "reason": "多张表都有支付金额", "candidates": ["orders.支付金额", "refunds.支付金额"]}
+        ]
     captured = _patch(monkeypatch, tmp_path, detect)
 
     bridge = _ask("thread-clarify", "按渠道看客单价")

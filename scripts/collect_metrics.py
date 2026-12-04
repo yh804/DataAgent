@@ -161,7 +161,7 @@ def docker_version() -> str:
     """
     commands = ["docker"]
     local_appdata = os.getenv("LOCALAPPDATA") or ""
-    program_files = os.getenv("ProgramFiles") or ""
+    program_files = os.getenv("PROGRAMFILES") or ""
     for base in (
         os.path.join(program_files, "Docker", "Docker", "resources", "bin") if program_files else "",
         os.path.join(local_appdata, "Programs", "DockerDesktop", "resources", "bin") if local_appdata else "",
@@ -485,7 +485,7 @@ def main(argv: list[str] | None = None) -> int:
         from dotenv import load_dotenv
 
         load_dotenv(PROJECT_ROOT / ".env")
-    except Exception:  # noqa: BLE001 - 缺 dotenv 时用进程环境变量即可
+    except Exception:
         pass
 
     # 默认采集 pytest 用例数;--no-tests 时记 None,渲染为占位符

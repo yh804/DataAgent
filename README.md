@@ -100,6 +100,12 @@ docker build -t data-agent-sandbox:py311 sandbox/
 python web/run.py                        # 浏览器打开 http://127.0.0.1:8000
 ```
 
+本地检查（提交前）：
+
+```bash
+ruff check . && pytest -q && python scripts/smoke.py
+```
+
 ### 4. 配置 `.env`
 
 复制 `.env.example` 为 `.env` 并填入真实 Key(也可以留空,改用页面里的 BYOK 设置)。完整环境变量:

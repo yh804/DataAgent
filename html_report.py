@@ -195,7 +195,6 @@ def render_html_report(run: dict[str, Any], charts: list[str], outputs_dir: Path
 
     # ---------- 数据质量警告(有警告才显示这一节) ----------
     # 没警告就不渲染这一节,避免空黄色框;warning_html 保持空字符串
-    warning_section = ""
     if warnings:
         items = "".join(f"<li>{html.escape(w)}</li>" for w in warnings)
         warning_heading = html.escape("数据质量警告")

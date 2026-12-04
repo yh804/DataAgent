@@ -24,7 +24,7 @@ def _app() -> FastAPI:
     app = FastAPI()
 
     @app.get("/probe")
-    async def probe(settings: LLMSettings | None = Depends(llm_override)):
+    async def probe(settings: LLMSettings | None = Depends(llm_override)):  # noqa: B008  # FastAPI Depends 惯例
         return {
             "settings": None
             if settings is None

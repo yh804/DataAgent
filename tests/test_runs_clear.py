@@ -113,7 +113,6 @@ def test_clear_all_runs_conflicts_when_anything_running(client, tmp_path):
 
 
 def test_clear_all_runs_is_idempotent_when_empty(client, tmp_path):
-    outputs = tmp_path / "outputs"
     resp = client.delete("/api/runs")
     assert resp.status_code == 200
     assert resp.json()["deleted"]["runs"] == 0
