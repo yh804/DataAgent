@@ -31,6 +31,8 @@ jobs:
           python-version: "3.12"
       - name: 安装依赖
         run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: 构建沙箱镜像
+        run: docker build -t data-agent-sandbox:py311 sandbox/
       - name: 单元测试
         run: pytest -q
       - name: smoke

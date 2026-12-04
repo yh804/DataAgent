@@ -17,7 +17,10 @@ import sandbox
 
 
 def _docker_available() -> bool:
-    """仅探测真实 Docker 守护进程,不可用时不伪造隔离结果。"""
+    """探测真实 Docker 守护进程与沙箱镜像是否就绪;缺任一项都不伪造隔离结果。
+
+    只探测额外的前置依赖(守护进程 + 镜像),不放宽任何断言:依赖齐备时用例照常真跑。
+    """
     if shutil.which("docker") is None:
         return False
     try:
@@ -26,14 +29,21 @@ def _docker_available() -> bool:
             capture_output=True,
             timeout=10,
         )
+        if proc.returncode != 0:
+            return False
+        image = subprocess.run(
+            ["docker", "image", "inspect", sandbox.SANDBOX_IMAGE],
+            capture_output=True,
+            timeout=10,
+        )
     except (OSError, subprocess.TimeoutExpired):
         return False
-    return proc.returncode == 0
+    return image.returncode == 0
 
 
 pytestmark = pytest.mark.skipif(
     not _docker_available(),
-    reason="真实 Docker 不可用,跳过沙箱隔离测试",
+    reason=f"真实 Docker 或沙箱镜像 {sandbox.SANDBOX_IMAGE} 不可用,跳过沙箱隔离测试",
 )
 
 
