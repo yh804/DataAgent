@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import logging
 import os
 import shutil
@@ -346,6 +347,10 @@ class DockerSandbox(Sandbox):
             stdout_path = workspace / "stdout.bin"
             stderr_path = workspace / "stderr.bin"
             out_dir.mkdir()
+            # 容器内以 nobody(65534) 运行，Linux 上挂载目录必须对 other 可写，
+            # 否则生成图表时 PermissionError（Ubuntu runner 会暴露，Windows 挂载较宽松）
+            with contextlib.suppress(OSError):
+                os.chmod(out_dir, 0o777)
             code_file.write_text(code, encoding="utf-8")
 
             cmd = [
