@@ -1,0 +1,15 @@
+target-version = "py311"
+line-length = 100
+
+[lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP", "SIM", "RUF100"]
+ignore = [
+    "E402",                  # 模块先 load_dotenv()/sys.path 再 import,刻意为之
+    "RUF001", "RUF002", "RUF003",  # 中文全角标点(注释/字符串为刻意中文)
+    "SIM105",                # 上下文管理器可读性未必更好,保留 try/except/pass
+]
+
+[lint.per-file-ignores]
+"tests/*" = ["S101"]       # 测试里允许 assert
+"scripts/*" = ["T201"]     # 脚本允许 print
+"web/*" = ["B008"]         # FastAPI Depends 在默认参数里是惯例
