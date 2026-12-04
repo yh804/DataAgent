@@ -9,7 +9,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from html_report import render_html_report  # noqa: E402
+from html_report import render_html_report
 
 # 一张 1x1 像素的合法 PNG
 PNG_BYTES = base64.b64decode(

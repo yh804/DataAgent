@@ -16,7 +16,8 @@ import sqlite3
 import threading
 import time
 from contextlib import closing
-from datetime import date, datetime, time as datetime_time
+from datetime import date, datetime
+from datetime import time as datetime_time
 from decimal import Decimal
 from typing import Any
 
@@ -149,7 +150,7 @@ def _mysql_table_stats(cursor: Any, database: str, sql: str) -> tuple[int, float
         rows = int(row[0] or 0)
         size_bytes = int(row[1] or 0) + int(row[2] or 0)
         return rows, size_bytes / (1024 * 1024)
-    except Exception:  # noqa: BLE001 - 统计信息只是增强提示,不能掩盖原超时
+    except Exception:
         return None
 
 
@@ -231,13 +232,13 @@ class MysqlAdapter:
                 autocommit=False,
                 ssl=ssl_option,
             )
-        except Exception as exc:  # noqa: BLE001 - 统一翻译驱动异常
+        except Exception as exc:
             raise _translate_mysql_error(exc) from exc
 
         try:
             with connection.cursor() as cursor:
                 cursor.execute("SET SESSION TRANSACTION READ ONLY")
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             connection.close()
             raise _translate_mysql_error(exc) from exc
         return connection
@@ -258,7 +259,7 @@ class MysqlAdapter:
                 cursor.execute("SELECT VERSION()")
                 row = cursor.fetchone()
             version = str(row[0]) if row else ""
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise _translate_mysql_error(exc) from exc
         finally:
             connection.close()
@@ -294,7 +295,7 @@ class MysqlAdapter:
                     (database,),
                 )
                 column_rows = cursor.fetchall()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise _translate_mysql_error(exc) from exc
         finally:
             connection.close()
@@ -363,7 +364,7 @@ class MysqlAdapter:
                     (database,),
                 )
                 rows = cursor.fetchall()
-        except Exception as exc:  # noqa: BLE001 - 统一翻译驱动异常
+        except Exception as exc:
             raise _translate_mysql_error(exc) from exc
         finally:
             connection.close()
@@ -395,7 +396,7 @@ class MysqlAdapter:
                 try:
                     cursor.execute("EXPLAIN " + safe_sql)
                     cursor.fetchall()
-                except Exception as exc:  # noqa: BLE001 - 计划错误原样返回给调用方
+                except Exception as exc:
                     return str(_translate_mysql_error(exc))
         finally:
             connection.close()
@@ -448,7 +449,7 @@ class MysqlAdapter:
                     if cancel_event.is_set():
                         try:
                             connection.close()
-                        except Exception:  # noqa: BLE001 - 关闭失败也要退出
+                        except Exception:
                             pass
                         return
 
@@ -459,7 +460,7 @@ class MysqlAdapter:
                 # 尽力而为地限制执行时间;旧版 MySQL/MariaDB 不支持时忽略
                 try:
                     cursor.execute(f"SET SESSION MAX_EXECUTION_TIME={timeout_ms}")
-                except Exception:  # noqa: BLE001
+                except Exception:
                     pass
                 started = time.perf_counter()
                 try:
@@ -479,7 +480,7 @@ class MysqlAdapter:
                     columns = [item[0] for item in (cursor.description or [])]
                 except QueryCancelled:
                     raise
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     if cancel_event is not None and cancel_event.is_set():
                         raise QueryCancelled("查询已取消") from exc
                     elapsed = time.perf_counter() - started
@@ -501,7 +502,7 @@ class MysqlAdapter:
                     ) from exc
         except QueryCancelled:
             raise
-        except Exception as exc:  # noqa: BLE001 - 取消时可能先关闭连接导致游标创建失败
+        except Exception as exc:
             if cancel_event is not None and cancel_event.is_set():
                 raise QueryCancelled("查询已取消") from exc
             raise
@@ -509,7 +510,7 @@ class MysqlAdapter:
             watcher_stop.set()
             try:
                 connection.close()
-            except Exception:  # noqa: BLE001 - 连接可能已被取消线程关闭
+            except Exception:
                 pass
 
         truncated = len(rows) > max_rows

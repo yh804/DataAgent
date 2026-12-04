@@ -8,8 +8,8 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-import sandbox  # noqa: E402
-from sandbox import _collect_outputs, _read_captured_output, get_sandbox, make_result  # noqa: E402
+import sandbox
+from sandbox import _collect_outputs, _read_captured_output, get_sandbox, make_result
 
 
 def test_captured_stdout_keeps_prefix_and_marks_truncation(tmp_path: Path):

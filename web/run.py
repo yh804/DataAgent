@@ -20,7 +20,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 os.chdir(PROJECT_ROOT)
 
-import uvicorn  # noqa: E402
+import uvicorn
 
 if __name__ == "__main__":
     uvicorn.run(

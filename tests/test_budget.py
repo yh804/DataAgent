@@ -8,8 +8,9 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-import main  # noqa: E402
-from trace import TraceCallbackHandler  # noqa: E402
+from trace import TraceCallbackHandler
+
+import main
 
 
 class _FakeResponse:

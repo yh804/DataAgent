@@ -164,7 +164,7 @@ def load_domain_pack(name: str = "") -> dict | None:
     yaml = _safe_import_yaml()
     try:
         doc = yaml.safe_load(metrics_path.read_text(encoding="utf-8"))
-    except Exception as exc:  # noqa: BLE001 - 任何解析失败都判不可用
+    except Exception as exc:
         logger.warning("load_domain_pack: metrics.yaml 解析失败 %s: %s", metrics_path, exc)
         return None
 

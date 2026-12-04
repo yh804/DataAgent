@@ -6,61 +6,41 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-import json
-import math
-import os
-import re
-import shutil
-import uuid
-from collections.abc import Callable
-from datetime import datetime
-from pathlib import Path
 
 # 轻量可观测性：记录节点 / LLM / 工具耗时,落盘 outputs/traces/
-from trace import TraceCallbackHandler, trace_enabled, write_trace
 
 # LangGraph 节点内使用标准消息类型承载对话历史
 # BaseCallbackHandler:Web 进度推送用的轻量回调处理器(批次 D)
-from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 
+# 结果 sanity check：只报警告不阻断,警告写入 state["warnings"]
+# 输出根目录与运行归档目录：所有产物(报告 / 运行归档 / trace)都在 outputs/ 下
+from common import (
+    DOCKER_UNAVAILABLE_KEYWORDS,
+    _budget_blocked,
+    _budget_error,
+    _extract_question,
+    _new_run_id,
+)
+
 # StateGraph 组装图结构;START / END 是图的虚拟起止节点
-from langgraph.graph import END, START, StateGraph
-
 # interrupt：在节点内暂停图并暴露 payload;Command：用 resume 值恢复暂停的执行
-from langgraph.types import Command, interrupt
-
 # 检查点后端装配：SQLite / memory 的选择与降级策略收敛在 checkpoint 模块
-from checkpoint import build_checkpointer
-
 # LLM 客户端与结构化输出模型
-from llm import GeneratedCode, PlannerDecision, ReportSummary, get_llm
+from llm import GeneratedCode, get_llm
 
 # prompt 模板集中管理,节点内不手写提示词
 from prompts import (
-    PLANNER_SYSTEM_PROMPT,
-    SUMMARY_SYSTEM_PROMPT,
     build_codegen_system_prompt,
     build_codegen_user_prompt,
-    build_planner_user_prompt,
-    build_summary_user_prompt,
 )
-from reporting import render_report
-from html_report import render_html_report
 
 # 从 state 模块中导入 AgentState 状态定义类
 from state import AgentState
 
 # 工具白名单：发现数据源 / schema 摘要 / 沙箱执行 / 数据指纹
 from tools import describe_dataset, execute_code, fingerprint_text, list_datasets
-
-# 结果 sanity check：只报警告不阻断,警告写入 state["warnings"]
-from validate import validate_report, validate_result
-
-# 输出根目录与运行归档目录：所有产物(报告 / 运行归档 / trace)都在 outputs/ 下
-
-from common import *
 
 __all__ = [
     "_describe_dataset_error",
@@ -223,7 +203,7 @@ def code_analyst_node(state: AgentState, config: RunnableConfig = None) -> dict:
         if pack is not None:
             domain_loader = None
             try:
-                from domains import loader as domain_loader  # noqa: PLC0415 - 模块级 import 已存在
+                from domains import loader as domain_loader
             except ImportError:
                 domain_loader = None
             if domain_loader is not None:
@@ -373,7 +353,7 @@ def code_analyst_node(state: AgentState, config: RunnableConfig = None) -> dict:
     # 只回一句「意图不明确」,前端只能渲染成一张空卡片,用户不知道下一步该做什么。
     try:
         available = list_datasets.invoke({}, config=config)
-    except Exception:  # noqa: BLE001 - 列目录失败也要把「缺什么」讲清楚
+    except Exception:
         available = []
     lines = ["这一轮意图不明确，需要你补充一点信息，我没有执行任何代码。"]
     steps = state.get("plan") or []

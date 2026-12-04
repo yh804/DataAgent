@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import time
 
-import web.app as A
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Request
 from langchain_openai import ChatOpenAI
-from llm import mask_secrets
 from pydantic import BaseModel
+
+import web.app as A
+from llm import mask_secrets
 
 router = APIRouter()
 
@@ -91,7 +91,7 @@ async def llm_test(payload: LlmTestIn):
             max_tokens=LLM_TEST_MAX_TOKENS,
         )
         await A.run_in_threadpool(client.invoke, "ping")
-    except Exception as exc:  # noqa: BLE001 - 测试端点只返回可读原因
+    except Exception as exc:
         latency_ms = int((time.perf_counter() - started) * 1000)
         reason = mask_secrets(str(exc)).strip() or exc.__class__.__name__
         return {"ok": False, "model": model, "latency_ms": latency_ms, "error": reason}

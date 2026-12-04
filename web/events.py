@@ -73,7 +73,7 @@ async def sse_stream(bridge: EventBridge):
     while True:
         try:
             event = await asyncio.wait_for(bridge.queue.get(), timeout=KEEPALIVE_SECONDS)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             yield ": keepalive\n\n"
             continue
         yield format_sse(event["event"], event["data"])

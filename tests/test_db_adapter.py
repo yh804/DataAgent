@@ -15,7 +15,7 @@ from db_adapter import AdapterError, MysqlAdapter
 class FakeCursor:
     """最小 pymysql cursor 替身:记录 execute,按 SQL 返回预置结果。"""
 
-    def __init__(self, connection: "FakeConnection", rows=None):
+    def __init__(self, connection: FakeConnection, rows=None):
         self.connection = connection
         self.description = None
         self._rows = list(rows or [])

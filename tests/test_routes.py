@@ -8,7 +8,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from main import route_after_code_analyst, route_after_review  # noqa: E402
+from main import route_after_code_analyst, route_after_review
 
 
 def test_route_after_review_approve():

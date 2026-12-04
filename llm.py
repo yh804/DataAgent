@@ -38,7 +38,7 @@ _LLM_LOCK = threading.Lock()
 
 # BYOK 客户端缓存:按 base_url / model / key 指纹 等维度隔离,
 # 避免不同用户共用同一个 client 而串用密钥。上限 8 个,超出丢最旧。
-_LLM_CACHE: "OrderedDict[tuple, ChatOpenAI]" = OrderedDict()
+_LLM_CACHE: OrderedDict[tuple, ChatOpenAI] = OrderedDict()
 _LLM_CACHE_MAX = 8
 
 # 密钥脱敏:anywhere 出现形如 sk-xxxxxxxx 的串都替换掉,防止异常文本落盘泄露

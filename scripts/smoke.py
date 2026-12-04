@@ -30,7 +30,7 @@ def check(name: str, fn) -> None:
     """执行单项检查,打印 OK / FAIL;失败不中断后续检查。"""
     try:
         fn()
-    except Exception as exc:  # noqa: BLE001 - 冒烟 harness 必须捕获一切异常继续后续检查
+    except Exception as exc:
         _failures.append(name)
         print(f"FAIL {name}: {type(exc).__name__}: {exc}")
     else:

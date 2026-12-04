@@ -69,9 +69,9 @@ sys.path.insert(0, str(PROJECT_ROOT))
 # eval/ 目录也加入 sys.path,保证 `from judge import judge_report` 在 -m 运行时同样可用
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from main import run_agent  # noqa: E402  (sys.path 调整后再导入)
 # 引用 main 模块以读取 LAST_TRACE_PATH(本文件也有 main() 函数,故用别名避免遮蔽)
-import main as main_module  # noqa: E402
+import main as main_module
+from main import run_agent
 
 # 评估用例与报告输出路径
 CASES_PATH = Path(__file__).resolve().parent / "cases.json"
@@ -776,7 +776,7 @@ def _case_worker(case: dict, result_queue) -> None:
     """子进程入口：执行用例并把结果放回队列,任何异常都转成 FAIL。"""
     try:
         result = _execute_case(case)
-    except BaseException:  # noqa: BLE001 - 子进程必须把一切异常带回父进程
+    except BaseException:
         result = {
             "id": case.get("id", ""),
             "group": case.get("group", "general"),

@@ -12,13 +12,11 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
 
 from domains import loader as domain_loader
-
 
 # ---------- fixture ----------
 
@@ -93,7 +91,7 @@ def test_load_pack_missing_metrics_yaml(tmp_path: Path):
     (broken / "spec.md").write_text("# spec", encoding="utf-8")
     # metrics.yaml 故意不写
 
-    import domains.loader as loader  # noqa: PLC0415 - 模块级 import 已存在
+    import domains.loader as loader
 
     old_root = loader.PROJECT_ROOT
     loader.PROJECT_ROOT = tmp_path
@@ -131,7 +129,7 @@ def test_load_pack_cache_invalidation(tmp_path: Path):
         encoding="utf-8",
     )
 
-    import domains.loader as loader  # noqa: PLC0415 - 模块级 import 已存在
+    import domains.loader as loader
 
     old_root = loader.PROJECT_ROOT
     loader.PROJECT_ROOT = tmp_path

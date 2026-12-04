@@ -4,10 +4,9 @@
 执行结果、错误分析、迭代计数、最终答案。
 """
 
-from typing import Any, TypedDict
+from typing import Annotated, Any, TypedDict
 
 from langgraph.graph.message import add_messages
-from typing_extensions import Annotated
 
 
 class AgentState(TypedDict, total=False):

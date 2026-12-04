@@ -24,9 +24,11 @@ import argparse
 import inspect
 import json
 import sys
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable
+from trace import TraceCallbackHandler, trace_enabled, write_trace
+from typing import Any
 
 import pandas as pd
 
@@ -40,7 +42,6 @@ from prompts import (
     build_stats_plan_user_prompt,
 )
 from tools import _detect_encoding
-from trace import TraceCallbackHandler, trace_enabled, write_trace
 
 # 方法名 → 确定性函数：只允许这 7 个,LLM 无法越界调用其他实现
 STATS_FUNCS: dict[str, Callable[..., dict]] = {

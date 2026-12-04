@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import trace
 from datetime import datetime
 
 import archive
-import trace
 import web.app as web_app
 
 KEY = "sk-leak1234567890abcdef"

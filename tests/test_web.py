@@ -14,8 +14,8 @@
 from __future__ import annotations
 
 import io
-import json
 import os
+from trace import TraceCallbackHandler
 from types import SimpleNamespace
 
 import pytest
@@ -23,7 +23,6 @@ from starlette.testclient import TestClient
 
 import main
 import web.app as web_app
-from trace import TraceCallbackHandler
 
 
 @pytest.fixture()

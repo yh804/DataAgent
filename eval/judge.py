@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from llm import get_llm  # noqa: E402  (sys.path 调整后再导入)
+from llm import get_llm
 
 JUDGE_SYSTEM_PROMPT = """你是数据分析报告的评审员。请只根据用户给出的报告摘录打分,不要臆测未出现的数据。
 评分维度(每项 1–5 分,5 分最好):

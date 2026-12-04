@@ -8,9 +8,8 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-import archive  # noqa: E402
-import main  # noqa: E402
-from reporting import render_report  # noqa: E402
+import archive
+from reporting import render_report
 
 # 五个核心章节的顺序固定,eval 与人工都按标题定位
 CORE_SECTIONS = (

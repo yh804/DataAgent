@@ -6,62 +6,53 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-import json
-import math
 import os
 import re
 import shutil
-import uuid
-from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
 # 轻量可观测性：记录节点 / LLM / 工具耗时,落盘 outputs/traces/
-from trace import TraceCallbackHandler, trace_enabled, write_trace
-
 # LangGraph 节点内使用标准消息类型承载对话历史
 # BaseCallbackHandler:Web 进度推送用的轻量回调处理器(批次 D)
-from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 
+from archive import _append_run_index, _archive_charts, _write_run_archive
+
+# 输出根目录与运行归档目录：所有产物(报告 / 运行归档 / trace)都在 outputs/ 下
+from common import (
+    FINAL_STDOUT_LIMIT,
+    OUTPUT_DIR,
+    RUNS_DIR,
+    _budget_blocked,
+    _budget_error,
+    _extract_question,
+    _new_run_id,
+    _used_tokens,
+)
+
 # StateGraph 组装图结构;START / END 是图的虚拟起止节点
-from langgraph.graph import END, START, StateGraph
-
 # interrupt：在节点内暂停图并暴露 payload;Command：用 resume 值恢复暂停的执行
-from langgraph.types import Command, interrupt
-
 # 检查点后端装配：SQLite / memory 的选择与降级策略收敛在 checkpoint 模块
-from checkpoint import build_checkpointer
-
 # LLM 客户端与结构化输出模型
-from llm import GeneratedCode, PlannerDecision, ReportSummary, get_llm
+from llm import ReportSummary, get_llm
 
 # prompt 模板集中管理,节点内不手写提示词
 from prompts import (
-    PLANNER_SYSTEM_PROMPT,
     SUMMARY_SYSTEM_PROMPT,
-    build_codegen_system_prompt,
-    build_codegen_user_prompt,
-    build_planner_user_prompt,
     build_summary_user_prompt,
 )
 from reporting import render_report
-from html_report import render_html_report
 
 # 从 state 模块中导入 AgentState 状态定义类
 from state import AgentState
 
 # 工具白名单：发现数据源 / schema 摘要 / 沙箱执行 / 数据指纹
-from tools import describe_dataset, execute_code, fingerprint_text, list_datasets
+from tools import fingerprint_text
 
 # 结果 sanity check：只报警告不阻断,警告写入 state["warnings"]
 from validate import validate_report, validate_result
-
-# 输出根目录与运行归档目录：所有产物(报告 / 运行归档 / trace)都在 outputs/ 下
-
-from common import *
-from archive import *
 
 # 对外导出:summarize 节点从「校验 → 汇总 → 归档 → 渲染」的完整能力入口。
 # 命名带下划线的是内部工具函数,仅为测试 / 复用而导出,业务侧只需 summarize_node。
@@ -332,7 +323,7 @@ def _summarize_impl(state: AgentState, config: RunnableConfig) -> dict:
     selected_metrics = state.get("domain_selected_metrics") or []
     if pack is not None:
         try:
-            from domains import loader as domain_loader  # noqa: PLC0415 - 运行时按需导入
+            from domains import loader as domain_loader
 
             quality_note = domain_loader.build_quality_note(pack, selected_metrics)
         except ImportError:
@@ -367,13 +358,13 @@ def _summarize_impl(state: AgentState, config: RunnableConfig) -> dict:
                 # 领域包 draft 口径溯源:pack 启用且选中 draft 指标时,报告必须提到口径待确认
                 if pack is not None:
                     try:
-                        from domains import loader as domain_loader  # noqa: PLC0415 - 运行时按需导入
+                        from domains import loader as domain_loader
 
                         domain_warnings = domain_loader.validate_domain_report(
                             summary, selected_metrics
                         )
                         warnings.extend(domain_warnings)
-                    except Exception:  # noqa: BLE001 - 领域包校验是可选项,失败不阻断
+                    except Exception:
                         pass
             except Exception as exc:
                 summary = _template_summary(explanation, stdout)

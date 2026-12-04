@@ -24,6 +24,7 @@ import sqlite3
 import sys
 from datetime import datetime
 from pathlib import Path
+from trace import TraceCallbackHandler, trace_enabled, write_trace
 
 import analyze
 import db_connections
@@ -32,7 +33,6 @@ import db_semantics
 from db import DEFAULT_MAX_ROWS, list_tables, run_select
 from llm import GeneratedSQL, get_llm
 from prompts import build_sql_system_prompt, build_sql_user_prompt
-from trace import TraceCallbackHandler, trace_enabled, write_trace
 
 # 导出给分析 Agent 的固定文件名：不含中文 / 空格,避免沙箱路径问题
 RESULT_CSV_NAME = "query_result.csv"

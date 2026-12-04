@@ -16,7 +16,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "eval"))
 # spawn 子进程要按模块名重新导入本文件来反序列化 worker,故把 tests 目录也加入路径
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import run_eval  # noqa: E402
+import run_eval
 
 
 def _write_cases(tmp_path: Path, cases: list[dict]) -> Path:

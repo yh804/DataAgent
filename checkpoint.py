@@ -47,7 +47,7 @@ def build_checkpointer():
 
     if backend == "memory": # 内存后端
         # 显式选择内存后端:测试 / 一次性脚本场景,不产生磁盘文件
-        from langgraph.checkpoint.memory import MemorySaver # 惰性导入，后端依赖项
+        from langgraph.checkpoint.memory import MemorySaver  # 惰性导入，后端依赖项
 
         return MemorySaver()     # 内存后端实例化
 
@@ -55,7 +55,7 @@ def build_checkpointer():
         _warn(f"未知 CHECKPOINT_BACKEND={backend!r}(可选 sqlite / memory)")
 
     try:
-        from langgraph.checkpoint.sqlite import SqliteSaver # 惰性导入，后端依赖项
+        from langgraph.checkpoint.sqlite import SqliteSaver  # 惰性导入，后端依赖项
     except ImportError:
         _warn("未安装 langgraph-checkpoint-sqlite(pip install -r requirements.txt)")
         from langgraph.checkpoint.memory import MemorySaver
@@ -90,5 +90,5 @@ def _close_quietly(conn: sqlite3.Connection) -> None:
     """进程退出时关闭连接;关闭失败不影响退出(解释器 teardown 阶段容不得异常)。"""
     try:
         conn.close()
-    except Exception:  # noqa: BLE001, S110 - 退出阶段的兜底,静默是刻意的
+    except Exception:
         pass

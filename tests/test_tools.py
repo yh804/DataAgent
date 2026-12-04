@@ -10,7 +10,7 @@ import pytest
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from tools import _detect_encoding, describe_dataset, fingerprint_text  # noqa: E402
+from tools import _detect_encoding, describe_dataset, fingerprint_text
 
 
 def test_detect_encoding_utf8_sig(tmp_path: Path):

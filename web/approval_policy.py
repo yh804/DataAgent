@@ -112,5 +112,5 @@ def decide(
             return {"level": "confirm", "reasons": ["数据量大,耗时与成本较高"]}
         # 规则 6:只读聚合
         return {"level": "auto", "reasons": ["只读聚合,风险低"]}
-    except Exception:  # noqa: BLE001 - 策略报错绝不自动放行
+    except Exception:
         return {"level": "confirm", "reasons": ["策略异常,回退人工确认"]}

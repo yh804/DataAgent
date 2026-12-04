@@ -13,7 +13,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from validate import validate_report  # noqa: E402  (sys.path 调整后再导入)
+from validate import validate_report
 
 
 def test_no_false_positive_for_schema_derived_numbers():

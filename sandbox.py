@@ -397,7 +397,7 @@ class DockerSandbox(Sandbox):
                         capture_output=True,
                         timeout=10,
                     )
-                except Exception as exc:  # noqa: BLE001 - 清理失败也必须显式返回
+                except Exception as exc:
                     cleanup_error = f" 容器清理失败: {type(exc).__name__}: {exc}"
                 files, charts, warnings = _stage_outputs(out_dir, exec_id)
                 return make_result(
@@ -415,7 +415,7 @@ class DockerSandbox(Sandbox):
                     stderr="DockerError: docker 可执行文件不可用(Docker Desktop 未启动？)",
                     duration_ms=elapsed(),
                 )
-            except Exception as exc:  # noqa: BLE001 - 启动失败统一结构化返回
+            except Exception as exc:
                 return make_result(
                     stderr=f"SandboxError: {type(exc).__name__}: {exc}",
                     duration_ms=elapsed(),
@@ -550,7 +550,7 @@ class E2BSandbox(Sandbox):
                 duration_ms=elapsed(),
                 exit_status="error" if error else "success",
             )
-        except Exception as exc:  # noqa: BLE001 - 网络 / 鉴权 / 超时统一结构化返回
+        except Exception as exc:
             return make_result(
                 stderr=f"E2BError: {type(exc).__name__}: {exc}",
                 duration_ms=elapsed(),

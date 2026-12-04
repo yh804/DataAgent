@@ -307,7 +307,7 @@ def _content_checksum(conn: sqlite3.Connection) -> str:
     """
     digest = hashlib.sha256()
     for table in TABLE_ORDER:
-        digest.update(f"[{table}]".encode("utf-8"))
+        digest.update(f"[{table}]".encode())
         rows = conn.execute(f'SELECT * FROM "{table}" ORDER BY 1, 2').fetchall()
         for row in rows:
             digest.update(repr(row).encode("utf-8"))
@@ -411,7 +411,7 @@ def main(argv: list[str] | None = None) -> int:
     except FileExistsError as exc:
         print(f"[make_demo_db] {exc}")
         return 2
-    except Exception as exc:  # noqa: BLE001 - 命令行入口需要把失败原因原样报出
+    except Exception as exc:
         print(f"[make_demo_db] 装载失败: {exc}")
         return 1
 

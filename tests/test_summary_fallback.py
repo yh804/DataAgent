@@ -19,8 +19,8 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-import main  # noqa: E402  (sys.path 调整后再导入)
-import nodes.summarize as summarize_mod  # noqa: E402  (patch 点: 该模块自己的 get_llm)
+import main
+import nodes.summarize as summarize_mod
 
 
 def _make_state(run_id: str) -> dict:
