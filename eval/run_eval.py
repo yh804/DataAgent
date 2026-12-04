@@ -21,17 +21,22 @@
 
 支持的检查项（缺省即不检查）：
     - final_contains / final_contains_any / final_not_contains / final_not_empty
+      （final_not_contains 是子串匹配,只适合整词或长句;inf/nan 等短词请用
+       final_not_contains_re,否则会误命中 infer_unit / infinite 这类标识符）
+    - final_not_contains_re（正则 search;如 "\\binf\\b" 只命中独立 inf）
     - error_contains / error_empty
     - charts_min
     - messages_contains
     - max_duration_ms
     - report_sections / summary_contains / summary_contains_any / summary_not_contains
+      / summary_contains_aux（辅助信号,命中记 detail,不计入 PASS/FAIL）
     - stdout_contains / stdout_not_contains（只检查沙箱 stdout,不含问题回显）
     - metric_tolerance {metric_id, value, rel_tol}（rel_tol 缺省 0.005）
     - metric_range {metric_id, min, max}
     - run_id_changed（仅多轮用例）
     - dataset_name_equals（仅多轮用例）
     - recovery_path（重试成功或明确报错,二选一）
+    - recovery_retry（读 outputs/runs/<run_id>/result.json 的 iteration,要求 >= 2）
 
 用例字段：
     id / question（或 turns 多轮）/ group / checks / note
@@ -48,6 +53,7 @@ import multiprocessing as mp
 import os
 import platform
 import queue as queue_module
+import re
 import shutil
 import subprocess
 import sys
@@ -238,6 +244,27 @@ def _summary_body(report_text: str) -> str:
     return report_text[start:end]
 
 
+def _run_result(state: dict) -> dict:
+    """读取本次运行归档的 result.json(含 iteration 等),找不到返回空字典。
+
+    Args:
+        state: 运行状态;读取其中的 run_id 定位归档目录。
+
+    Returns:
+        解析后的 result.json 字典;文件缺失或解析失败时返回 {}。
+    """
+    run_id = state.get("run_id") or ""
+    if not run_id:
+        return {}
+    path = OUTPUT_DIR / "runs" / run_id / "result.json"
+    if not path.is_file():
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 def _parse_metric_lines(stdout: str) -> dict[str, float]:
     """从 stdout 解析「METRIC <metric_id>=<数值>」行。
 
@@ -343,6 +370,18 @@ def check_case(
             f"final_not_contains:{forbidden}",
             forbidden not in final,
             f"期望 final_answer 不包含 {forbidden!r}，实际出现",
+        )
+
+    # final_not_contains_re:正则 search 语义。用于 inf/nan 等短词,
+    # 避免 \binf\b 命中 infer_unit / infinite 这类标识符里的子串。
+    for pattern in checks.get("final_not_contains_re", []):
+        matched = re.search(pattern, final)
+        hit = matched.group(0) if matched else ""
+        _add(
+            asserts,
+            f"final_not_contains_re:{pattern}",
+            matched is None,
+            f"期望 final_answer 不匹配正则 {pattern!r}，实际命中 {hit!r}",
         )
 
     if "final_not_empty" in checks:
@@ -459,6 +498,21 @@ def check_case(
                     forbidden not in body,
                     f"期望汇总正文不包含 {forbidden!r}，实际出现",
                 )
+
+    # summary_contains_aux:仅作辅助信号(命中记 detail),不作为 PASS 条件。
+    # 用于「结论可能有多种合理措辞」的场景,避免把 LLM 措辞波动当作失败。
+    aux_tokens = checks.get("summary_contains_aux", [])
+    if aux_tokens:
+        report_text = _report_text(state)
+        body = _summary_body(report_text) if report_text else ""
+        hit = [token for token in aux_tokens if token in body]
+        asserts.append(
+            {
+                "name": "summary_contains_aux",
+                "ok": True,
+                "detail": f"辅助信号(不计入判定):命中 {hit!r},候选 {aux_tokens!r}",
+            }
+        )
 
     for expected in checks.get("stdout_contains", []):
         _add(
@@ -577,7 +631,63 @@ def check_case(
             )
         _add(asserts, "recovery_path", ok, detail)
 
+    # ---- 重试用例:以归档 result.json 的 iteration 为准,不靠措辞判断是否重试 ----
+    if checks.get("recovery_retry"):
+        result = _run_result(state)
+        iteration = int(result.get("iteration", state.get("iteration", 0)) or 0)
+        # 成功分支会清空 error_analysis,故「曾经失败过」用 messages 里的
+        # 「第 N/3 次失败」记录来佐证;iteration 本身已由 result.json 判定。
+        failed_hist = ("次失败" in msgs) or bool(err.strip())
+        final_ack = ("修正" in final) or ("重试" in final)
+        ok = iteration >= 2 and (failed_hist or final_ack)
+        _add(
+            asserts,
+            "recovery_retry",
+            ok,
+            (
+                "期望触发重试:result.json 的 iteration>=2，且 messages 有失败记录"
+                "或 final 提到修正/重试;"
+                f"实际 iteration={iteration}, failed_hist={failed_hist}, "
+                f"final_ack={final_ack}"
+            ),
+        )
+
     return asserts
+
+
+def _install_first_exec_error() -> None:
+    """测试注入:让本进程内第一次 execute_code 调用返回瞬时失败。
+
+    为什么需要注入:该 agent 在生成代码前会先用 describe_dataset 画像,
+    看到 object dtype / 抽样值后首版就会写防御性清洗(errors="coerce" 等),
+    因此用脏数据几乎无法自然触发「执行报错→反思重试」这条恢复路径。
+    注入一次瞬时失败可以稳定覆盖重试链路;断言仍按真实 iteration 判定,
+    不改变任何业务代码与提示词。
+    """
+    import nodes.code_analyst as code_analyst
+
+    class _OneShotFail:
+        """包装 execute_code,第一次调用返回失败,之后透传真实工具。"""
+
+        def __init__(self, real):
+            self.real = real
+            self.fired = False
+
+        def invoke(self, args, config=None):
+            if not self.fired:
+                self.fired = True
+                return {
+                    "stdout": "",
+                    "stderr": "ParserError: 首次读取时字段解析失败(测试注入的瞬时错误)",
+                    "return_value": None,
+                    "charts": [],
+                    "files": [],
+                    "duration_ms": 1,
+                    "exit_status": "error",
+                }
+            return self.real.invoke(args, config=config)
+
+    code_analyst.execute_code = _OneShotFail(code_analyst.execute_code)
 
 
 def _execute_case(case: dict) -> dict:
@@ -596,6 +706,9 @@ def _execute_case(case: dict) -> dict:
     thread_id = uuid.uuid4().hex
     state: dict = {}
     run_ids: list[str] = []
+
+    if case.get("inject_first_exec_error"):
+        _install_first_exec_error()
 
     try:
         for index, question in enumerate(turns):

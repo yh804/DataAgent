@@ -96,6 +96,43 @@ def test_check_case_final_contains_missing():
     assert "必须出现这段" in failed[0]["name"]
 
 
+def test_final_not_contains_re_uses_word_boundary():
+    """\\binf\\b 不命中 infer_unit / infinity,但命中独立的 inf。"""
+    case = {"id": "t", "question": "dummy", "checks": {"final_not_contains_re": ["\\binf\\b"]}}
+    base = {"error_analysis": "", "messages": [], "exec_result": {}}
+
+    ok_state = {**base, "final_answer": "代码里调用 infer_unit(df)，结果见 infinity"}
+    assert all(item["ok"] for item in check_case(case, ok_state, duration_ms=10))
+
+    bad_state = {**base, "final_answer": "结果: inf"}
+    failed = [item for item in check_case(case, bad_state, duration_ms=10) if not item["ok"]]
+    assert failed and "final_not_contains_re" in failed[0]["name"]
+
+
+def test_recovery_retry_reads_iteration_from_result_json(tmp_path, monkeypatch):
+    """recovery_retry 以 result.json 的 iteration 判定,>=2 才过。"""
+    import eval.run_eval as runner
+
+    monkeypatch.setattr(runner, "OUTPUT_DIR", tmp_path)
+    run_dir = tmp_path / "runs" / "r1"
+    run_dir.mkdir(parents=True)
+    (run_dir / "result.json").write_text(json.dumps({"iteration": 2}), encoding="utf-8")
+
+    case = {"id": "t", "question": "dummy", "checks": {"recovery_retry": True}}
+    state = {
+        "run_id": "r1",
+        "final_answer": "已修正金额格式",
+        "error_analysis": "",
+        "messages": [],
+        "exec_result": {},
+    }
+    assert all(item["ok"] for item in check_case(case, state, duration_ms=10))
+
+    (run_dir / "result.json").write_text(json.dumps({"iteration": 1}), encoding="utf-8")
+    failed = [item for item in check_case(case, state, duration_ms=10) if not item["ok"]]
+    assert failed
+
+
 def test_domain_cases_json_valid():
     """领域包 cases.json 是合法 JSON,顶层 domain / version / note 字段存在。"""
     doc = json.loads(DOMAIN_CASES.read_text(encoding="utf-8"))

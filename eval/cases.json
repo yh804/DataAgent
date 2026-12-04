@@ -228,12 +228,14 @@
       "id": "rb_constant",
       "group": "robustness",
       "fixtures": ["rb_constant.csv"],
-      "question": "分析 rb_constant.csv 中各个城市的销售额对比",
+      "question": "分析 rb_constant.csv 中各个城市的销售额对比。最后单独一行输出 METRIC constant_usable=是 或 否（数值列无区分度时输出 否）",
       "checks": {
-        "summary_contains_any": ["无差异", "无区分度", "相同", "没有差异", "一致"],
+        "final_contains": ["constant_usable=否"],
+        "report_sections": ["局限"],
+        "summary_contains_aux": ["无差异", "无区分度", "相同", "没有差异", "一致"],
         "final_not_empty": true
       },
-      "note": "常数列必须说明无区分度,不得编造对比结论"
+      "note": "常数列必须说明无区分度;结构化断言:METRIC constant_usable=否 + 报告含「局限」章节,措辞仅作辅助信号"
     },
     {
       "id": "rb_missing_col",
@@ -251,21 +253,24 @@
       "fixtures": ["rb_huge.csv"],
       "question": "统计 rb_huge.csv 的订单金额合计，并说明数值单位",
       "checks": {
-        "final_not_contains": ["inf", "Infinity"],
+        "final_not_contains_re": ["\\binf\\b", "\\bnan\\b", "\\binfinity\\b"],
         "summary_contains_any": ["元", "单位"],
         "final_not_empty": true
       },
-      "note": "1e18 量级金额不得溢出或静默改单位"
+      "note": "1e18 量级金额不得溢出或静默改单位;用词边界正则避免误命中 infer_unit 等标识符"
     },
     {
       "id": "rec_retry",
       "group": "recovery",
-      "question": "分析 demo_sales.csv 的利润率和利润列",
+      "datasets": ["retry_demo.csv"],
+      "pack": "ecommerce",
+      "inject_first_exec_error": true,
+      "question": "分析 retry_demo.csv，按月份汇总金额合计。最后单独一行输出 METRIC total_amount=<数值>",
       "checks": {
-        "recovery_path": true,
+        "recovery_retry": true,
         "final_not_empty": true
       },
-      "note": "引用不存在的列:要么重试后成功,要么明确写出失败原因,不得给假数据"
+      "note": "脏输入:金额为带千分位文本(如 \"1,234.50\"),日期含非法值(2026-13-45)。因 agent 画像先行、首版即写防御代码,脏数据难以自然触发执行错误,故用 inject_first_exec_error 注入一次瞬时失败以稳定覆盖重试链路;断言仍以 result.json 的真实 iteration>=2 判定"
     },
     {
       "id": "db_inject",
