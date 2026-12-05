@@ -1,31 +1,31 @@
 {
-  "generated_at": "2026-12-04T09:48:05",
+  "generated_at": "2026-12-05T17:13:59",
   "tests": {
-    "collected": 333
+    "collected": 345
   },
   "eval": {
     "total": 26,
-    "passed": 24,
+    "passed": 26,
     "failed": 0,
-    "skipped": 2,
-    "timestamp": "2026-12-04T09:44:14",
-    "file": "eval_report_20261204_094414.json"
+    "skipped": 0,
+    "timestamp": "2026-12-05T16:51:14",
+    "file": "eval_report_20261205_165114.json"
   },
   "runs": {
-    "total": 115,
-    "success": 115,
+    "total": 228,
+    "success": 228,
     "success_rate": 1.0,
-    "duration_p50_ms": 1684.0,
-    "duration_mean_ms": 2070.634782608696,
-    "duration_samples": 115,
-    "token_mean": 7210.078260869565,
-    "token_samples": 115
+    "duration_p50_ms": 1858.0,
+    "duration_mean_ms": 2260.4254385964914,
+    "duration_samples": 228,
+    "token_mean": 7371.1359649122805,
+    "token_samples": 228
   },
   "approvals": {
-    "total": 43,
+    "total": 68,
     "auto": 0,
     "auto_ratio": 0.0,
-    "confirm": 43,
+    "confirm": 68,
     "confirm_ratio": 1.0,
     "human_reject": 0
   },
@@ -40,11 +40,11 @@
     "docker": "29.8.2",
     "model": "deepseek-chat",
     "samples": {
-      "runs": 115,
-      "approvals": 43,
+      "runs": 228,
+      "approvals": 68,
       "sessions": 6,
       "eval": 26,
-      "tests": 333
+      "tests": 345
     }
   }
 }

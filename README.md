@@ -3,7 +3,7 @@
 **用一句自然语言,产出可复现的数据分析报告——AI 生成的代码只在 Docker 沙箱里执行。**
 
 <!-- hero:start -->
-**333** 个离线单元测试 · **24/26 (92.3%)** 回归用例通过 · 单轮沙箱耗时中位 **1.7 s** · **5** 个入口
+**345** 个离线单元测试 · **26/26 (100.0%)** 回归用例通过 · 单轮沙箱耗时中位 **1.9 s** · **5** 个入口
 <!-- hero:end -->
 
 > 定位:**本地单用户工具**。只绑定 `127.0.0.1`;默认不鉴权,可选开启单令牌鉴权后再用于可信内网,不做多租户。
@@ -249,9 +249,9 @@ export WEB_AUTH_TOKEN="<自选长随机串>"
 ## 实测数据
 
 <!-- metrics:start -->
-- 单元测试:**333** 个(`pytest --collect-only -q`)
-- 回归评估:**24/24**,2 条默认 skip(最新 eval_report_20261204_094414.json)
-- 最后刷新:**2026-12-04**
+- 单元测试:**345** 个(`pytest --collect-only -q`)
+- 回归评估:**26/26**(最新 eval_report_20261205_165114.json)
+- 最后刷新:**2026-12-05**
 <!-- metrics:end -->
 
 > 完整指标表与口径见 [docs/metrics.md](docs/metrics.md);端到端逐条结果见 `outputs/eval/eval_report_*.json`。
@@ -380,7 +380,7 @@ iteration ≥ 3 → 结束;否则重试」路由,重试时把上一轮 `error_an
 并把 `approvals.jsonl` 中该会话的 question 置空、标记 `redacted: true`,同时写
 `outputs/deletions.jsonl` 审计行。
 
-**评估**:26 条用例(24 执行 + 2 db 默认 skip)覆盖发现、统计、分组、图表、多轮、注入、鲁棒性、失败恢复等场景;任一失败 exit 1。
+**评估**:26 条用例(24 条执行 + 2 条 db 需 `EVAL_DB=1` 与 `MYSQL_TEST_DSN`)覆盖发现、统计、分组、图表、多轮、注入、鲁棒性、失败恢复等场景;任一确定性断言失败即 exit 1。CI 用 [eval.yml](.github/workflows/eval.yml) 做可重放门禁(手动触发 + 每周一 02:00),不挂在 push / PR 上。
 
 ---
 
@@ -408,7 +408,31 @@ python scripts/smoke.py             # 冒烟自检(无需 Docker / LLM)
 ```
 
 当前结果见上方「实测数据」与 [docs/metrics.md](docs/metrics.md)(数字由脚本生成,不手写);
-逐条结果与失败原因见 [验收报告](docs/acceptance-2026-11-30.md)。
+逐条结果与失败原因见 [验收报告](docs/acceptance-2026-12-05.md)。
+
+---
+
+## CI 状态
+
+两条流水线都在 [Actions](https://github.com/yh804/DataAgent/actions):
+
+| 流水线 | 触发 | 内容 |
+|---|---|---|
+| [ci.yml](.github/workflows/ci.yml) | `push` / `pull_request` | lint(ruff + `node --check`)、test(MySQL service、pytest + 覆盖率门槛 65、smoke、db eval) |
+| [eval.yml](.github/workflows/eval.yml) | `workflow_dispatch` + 每周一 02:00 cron | 端到端回归 26 条(24 执行 + 2 db),上传 `eval-report` artifact |
+
+eval 需要仓库密钥 `DEEPSEEK_API_KEY`(**Settings → Secrets and variables → Actions → New repository secret**);
+密钥只在 `env:` 里映射,不写 YAML、不进日志、不进 artifact。eval 不挂在 push / PR 上是为了省 key 预算与时间,
+失败**不会自动重试**——先查原因再决定是否重跑。
+
+**回归失败怎么查**:
+
+1. 打开失败的 run → Artifacts 下载 `eval-report`,解压得到 `outputs/eval/eval_report_<时间戳>.json`;
+2. 看 `cases[].status == "FAIL"` 的条目:`failures` 给出失败的断言与期望值,`asserts` 给出逐项判定,
+   `final_answer` / `error_analysis` 是模型输出,`stderr_tail` 是沙箱 stderr 末 20 行;
+   沙箱完整 stdout 按 `run_id` 到 `outputs/runs/<run_id>/result.json` 查看,`trace_path` 指向本次 trace;
+3. 本地复现单条:`python eval/run_eval.py --case <id> --verbose`(需 Docker + LLM),
+   配合 `outputs/runs/<run_id>/` 里的 `code.py` / `result.json` 定位。
 
 ---
 
