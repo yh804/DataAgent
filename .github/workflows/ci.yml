@@ -48,8 +48,17 @@ jobs:
         run: pip install -r requirements.txt -r requirements-dev.txt
       - name: 构建沙箱镜像
         run: docker build -t data-agent-sandbox:py311 sandbox/
-      - name: 单元测试
-        run: pytest -q
+      - name: 单元测试与覆盖率门槛
+        run: >-
+          pytest -q --cov=. --cov-report=term-missing --cov-report=xml
+          --cov-fail-under=65
+      - name: 上传覆盖率报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-xml
+          path: coverage.xml
+          if-no-files-found: warn
       - name: smoke
         run: python scripts/smoke.py
       - name: MySQL 真实回归评估

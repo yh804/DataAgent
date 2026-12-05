@@ -1,0 +1,14 @@
+[tool.coverage.run]
+# 业务代码与测试、脚本一起纳入统计,不排除 nodes / sandbox / db_adapter 等核心模块
+source = ["."]
+omit = [
+    "tests/*",
+    ".venv/*",
+    "outputs/*",
+]
+
+[tool.coverage.report]
+# 阈值 = 实测基线 67% - 2 个百分点;低于此值 CI 失败
+fail_under = 65
+show_missing = true
+skip_covered = false
