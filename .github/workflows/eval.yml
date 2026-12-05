@@ -1,0 +1,84 @@
+name: eval
+
+# 端到端回归只手动 / 定时跑:每条用例都真实调 LLM 与 Docker 沙箱,
+# 放 push / pull_request 会持续消耗 key 预算并拖慢日常提交。
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 2 * * 1"  # 每周一 02:00 UTC
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: bizdata
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h127.0.0.1 -uroot -proot --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=24
+    env:
+      # 密钥只来自仓库 secret,绝不写进 YAML / 日志 / artifact
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+      LLM_BASE_URL: https://api.deepseek.com
+      LLM_MODEL: deepseek-chat
+      # 让 2 条 db 用例在回归里真正执行,而不是 skip
+      EVAL_DB: "1"
+      MYSQL_TEST_DSN: mysql://root:root@127.0.0.1:3306/bizdata
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 安装依赖
+        run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: 检查密钥
+        run: |
+          if [ -z "${DEEPSEEK_API_KEY}" ]; then
+            echo "未配置仓库密钥 DEEPSEEK_API_KEY(Settings → Secrets and variables → Actions)" >&2
+            exit 1
+          fi
+      - name: 构建沙箱镜像
+        run: docker build -t data-agent-sandbox:py311 sandbox/
+      - name: 运行端到端回归
+        run: python eval/run_eval.py
+      - name: 打印回归摘要
+        if: always()
+        run: |
+          python - <<'PY'
+          import glob
+          import json
+
+          paths = sorted(glob.glob("outputs/eval/eval_report_*.json"))
+          if not paths:
+              print("未找到 eval 报告:outputs/eval/eval_report_*.json")
+              raise SystemExit(1)
+          with open(paths[-1], encoding="utf-8") as fh:
+              report = json.load(fh)
+          summary = report.get("summary") or {}
+          total = summary.get("total", report.get("total"))
+          passed = summary.get("passed", report.get("passed"))
+          failed = summary.get("failed", report.get("failed"))
+          skipped = summary.get("skipped", report.get("skipped"))
+          print(f"[eval] 报告: {paths[-1]}")
+          print(f"[eval] total={total} passed={passed} failed={failed} skipped={skipped}")
+          failed_ids = [
+              case.get("id", "")
+              for case in report.get("cases", [])
+              if case.get("status") == "FAIL"
+          ]
+          print(f"[eval] 失败 case: {', '.join(failed_ids) if failed_ids else '无'}")
+          PY
+      - name: 上传回归报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report
+          path: outputs/eval/eval_report_*.json
+          if-no-files-found: error

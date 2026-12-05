@@ -14,6 +14,7 @@
     EVAL_CASE_TIMEOUT   单条用例超时秒数（默认 240）
     EVAL_DB=1           启用 group=db 的数据库用例（默认 skip）
     MYSQL_TEST_DSN      db 分组使用的真实 MySQL DSN（仅在 EVAL_DB=1 时需要）
+    DEEPSEEK_API_KEY    LLM_API_KEY 缺失时的兜底密钥（CI 无 .env 时使用）
 
 前置条件：
     1. .env 已配置 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL；
@@ -71,6 +72,34 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 # eval/ 目录也加入 sys.path,保证 `from judge import judge_report` 在 -m 运行时同样可用
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
+def _apply_deepseek_key_fallback() -> None:
+    """LLM_API_KEY 缺失时用 DEEPSEEK_API_KEY 兜底,保证 CI 无 .env 也能跑。
+
+    先加载 .env(与 main 的口径一致),再判断 LLM_API_KEY 是否仍为空:
+    .env 或进程环境里已有的密钥优先,只有都缺失时才用 DEEPSEEK_API_KEY 兜底;
+    全程不把密钥打印到任何输出。
+
+    Returns:
+        None(仅改写当前进程环境变量,子进程经 multiprocessing 继承)。
+    """
+    try:
+        from dotenv import load_dotenv
+
+        load_dotenv()
+    except ImportError:
+        # 依赖缺失时不阻断评估:CI 走环境变量同样可用
+        pass
+    if os.getenv("LLM_API_KEY", "").strip():
+        return
+    fallback = os.getenv("DEEPSEEK_API_KEY", "").strip()
+    if fallback:
+        os.environ["LLM_API_KEY"] = fallback
+
+
+# 必须在 import main 之前调用:main 导入时同样 load_dotenv(),且 dotenv 不覆盖已存在的环境变量
+_apply_deepseek_key_fallback()
 
 # 引用 main 模块以读取 LAST_TRACE_PATH(本文件也有 main() 函数,故用别名避免遮蔽)
 import main as main_module
