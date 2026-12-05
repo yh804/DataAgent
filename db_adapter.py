@@ -117,7 +117,7 @@ def _translate_mysql_error(
         )
         effective_ms = timeout_ms if timeout_ms is not None else MYSQL_QUERY_TIMEOUT_MS
         return TimeoutError(
-            f"查询超过 {effective_ms / 1000:g} 秒未完成{waited}{stats}，"
+            f"查询超时:超过 {effective_ms / 1000:g} 秒未完成{waited}{stats}，"
             "建议加 WHERE 缩小范围，或把表转为 InnoDB 并调大 innodb_buffer_pool_size"
         )
     return AdapterError(f"MySQL 连接/查询失败({code}): {message}")

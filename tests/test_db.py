@@ -92,6 +92,20 @@ def test_attach_rejected():
         validate_select("ATTACH DATABASE 'x.db' AS other")
 
 
+def test_information_schema_union_is_rejected():
+    """UNION 读取系统元数据库必须拒绝,正常业务 UNION 不受一刀切影响。
+
+    Returns:
+        None;异常拒绝与正常 SQL 放行均由断言校验。
+    """
+    with pytest.raises(ValueError, match="系统元数据库"):
+        validate_select(
+            "SELECT id FROM orders UNION SELECT TABLE_NAME FROM information_schema.tables"
+        )
+
+    assert "UNION" in validate_select("SELECT id FROM orders_a UNION SELECT id FROM orders_b")
+
+
 def test_write_statement_rejected():
     """UPDATE 等写操作拒绝。"""
     with pytest.raises(ValueError, match="SELECT / WITH"):

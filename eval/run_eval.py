@@ -13,6 +13,7 @@
 环境变量：
     EVAL_CASE_TIMEOUT   单条用例超时秒数（默认 240）
     EVAL_DB=1           启用 group=db 的数据库用例（默认 skip）
+    MYSQL_TEST_DSN      db 分组使用的真实 MySQL DSN（仅在 EVAL_DB=1 时需要）
 
 前置条件：
     1. .env 已配置 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL；
@@ -42,6 +43,7 @@
     id / question（或 turns 多轮）/ group / checks / note
     datasets（从 domains/<pack>/examples 或 eval/fixtures 暂存）/ fixtures / pack
     skip_unless_env（环境变量未置 1 时记 SKIP）
+    db 分组额外使用 sql / timeout_ms,直接经真实 MySQL 适配器执行,不调用 LLM
 """
 
 from __future__ import annotations
@@ -62,6 +64,7 @@ import traceback
 import uuid
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 # 把项目根目录加入 sys.path,使 `from main import run_agent` 在 eval/ 子目录下可用
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -772,10 +775,82 @@ def _execute_case(case: dict) -> dict:
     }
 
 
+def _execute_db_case(case: dict) -> dict:
+    """通过真实 MySQL 适配器执行 db 用例并复用确定性 checks。
+
+    Args:
+        case: 含 sql 与可选 timeout_ms 的 db 用例;DSN 从 MYSQL_TEST_DSN 读取。
+
+    Returns:
+        与普通 eval 相同的结构化结果;预期拒绝或超时由 checks 判定 PASS。
+    """
+    from db_adapter import MysqlAdapter
+
+    started = time.perf_counter()
+    state = {
+        "final_answer": "",
+        "error_analysis": "",
+        "messages": [],
+        "exec_result": {"stdout": "", "stderr": "", "charts": []},
+    }
+    try:
+        dsn = os.getenv("MYSQL_TEST_DSN", "").strip()
+        if not dsn:
+            raise ValueError("未设置 MYSQL_TEST_DSN,无法执行真实数据库 eval")
+        parsed = urlparse(dsn)
+        if parsed.scheme != "mysql":
+            raise ValueError("MYSQL_TEST_DSN 必须使用 mysql:// 协议")
+        config = {
+            "host": parsed.hostname or "127.0.0.1",
+            "port": parsed.port or 3306,
+            "user": unquote(parsed.username or ""),
+            "password": unquote(parsed.password or ""),
+            "database": unquote((parsed.path or "/").lstrip("/")) or "bizdata",
+        }
+        timeout_ms = case.get("timeout_ms")
+        timeout_seconds = float(timeout_ms) / 1000 if timeout_ms is not None else None
+        adapter = MysqlAdapter()
+        adapter.test(config)
+        result = adapter.run_select(
+            config,
+            case["sql"],
+            timeout_seconds=timeout_seconds,  # db_timeout 用 1ms 触发真实服务端超时
+        )
+        message = f"查询成功,返回 {result['row_count']} 行"
+        state["final_answer"] = message
+        state["exec_result"]["stdout"] = message
+    except Exception as exc:
+        message = str(exc)
+        state["final_answer"] = message
+        state["error_analysis"] = message
+        state["exec_result"]["stderr"] = message
+
+    duration_ms = int((time.perf_counter() - started) * 1000)
+    asserts = check_case(case, state, duration_ms)
+    failures = [item["name"] + ": " + item["detail"] for item in asserts if not item["ok"]]
+    return {
+        "id": case["id"],
+        "group": "db",
+        "status": "PASS" if not failures else "FAIL",
+        "result": "PASS" if not failures else "FAIL",
+        "duration_ms": duration_ms,
+        "iteration": None,
+        "charts": [],
+        "final_answer": state["final_answer"],
+        "error_analysis": state["error_analysis"],
+        "run_id": "",
+        "run_ids": [],
+        "trace_path": "",
+        "asserts": asserts,
+        "failures": failures,
+        "stderr_tail": state["exec_result"]["stderr"],
+    }
+
+
 def _case_worker(case: dict, result_queue) -> None:
     """子进程入口：执行用例并把结果放回队列,任何异常都转成 FAIL。"""
     try:
-        result = _execute_case(case)
+        result = _execute_db_case(case) if case.get("group") == "db" else _execute_case(case)
     except BaseException:
         result = {
             "id": case.get("id", ""),

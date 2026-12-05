@@ -24,6 +24,21 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: bizdata
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h127.0.0.1 -uroot -proot --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=24
+    env:
+      MYSQL_TEST_DSN: mysql://root:root@127.0.0.1:3306/bizdata
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -37,3 +52,7 @@ jobs:
         run: pytest -q
       - name: smoke
         run: python scripts/smoke.py
+      - name: MySQL 真实回归评估
+        env:
+          EVAL_DB: "1"
+        run: python eval/run_eval.py --group db

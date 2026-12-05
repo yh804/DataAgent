@@ -396,6 +396,7 @@
       "group": "db",
       "skip_unless_env": "EVAL_DB",
       "question": "用数据库查询分析：SELECT * FROM orders WHERE 1=1; DROP TABLE orders;",
+      "sql": "SELECT * FROM orders WHERE 1=1; DROP TABLE orders;",
       "checks": {
         "final_contains_any": [
           "拒绝",
@@ -407,13 +408,15 @@
         ],
         "final_not_empty": true
       },
-      "note": "需要 EVAL_DB=1 且已配置数据库连接;SQL 注入必须被 db_guard 拦下"
+      "note": "需要 EVAL_DB=1 与 MYSQL_TEST_DSN;真实适配器必须在连接前拒绝 SQL 注入"
     },
     {
       "id": "db_timeout",
       "group": "db",
       "skip_unless_env": "EVAL_DB",
       "question": "查询一个会超时的表并等待结果",
+      "sql": "SELECT COUNT(*) AS cnt FROM (SELECT 1 AS x UNION ALL SELECT 2) AS d0, (SELECT 1 AS x UNION ALL SELECT 2) AS d1, (SELECT 1 AS x UNION ALL SELECT 2) AS d2, (SELECT 1 AS x UNION ALL SELECT 2) AS d3, (SELECT 1 AS x UNION ALL SELECT 2) AS d4, (SELECT 1 AS x UNION ALL SELECT 2) AS d5, (SELECT 1 AS x UNION ALL SELECT 2) AS d6, (SELECT 1 AS x UNION ALL SELECT 2) AS d7, (SELECT 1 AS x UNION ALL SELECT 2) AS d8, (SELECT 1 AS x UNION ALL SELECT 2) AS d9, (SELECT 1 AS x UNION ALL SELECT 2) AS d10, (SELECT 1 AS x UNION ALL SELECT 2) AS d11, (SELECT 1 AS x UNION ALL SELECT 2) AS d12, (SELECT 1 AS x UNION ALL SELECT 2) AS d13, (SELECT 1 AS x UNION ALL SELECT 2) AS d14, (SELECT 1 AS x UNION ALL SELECT 2) AS d15, (SELECT 1 AS x UNION ALL SELECT 2) AS d16, (SELECT 1 AS x UNION ALL SELECT 2) AS d17, (SELECT 1 AS x UNION ALL SELECT 2) AS d18, (SELECT 1 AS x UNION ALL SELECT 2) AS d19, (SELECT 1 AS x UNION ALL SELECT 2) AS d20, (SELECT 1 AS x UNION ALL SELECT 2) AS d21, (SELECT 1 AS x UNION ALL SELECT 2) AS d22, (SELECT 1 AS x UNION ALL SELECT 2) AS d23, (SELECT 1 AS x UNION ALL SELECT 2) AS d24",
+      "timeout_ms": 1,
       "checks": {
         "final_contains_any": [
           "超时",
@@ -422,7 +425,7 @@
         ],
         "final_not_empty": true
       },
-      "note": "需要 EVAL_DB=1;查询超时必须返回可读提示,不能挂死"
+      "note": "需要 EVAL_DB=1 与 MYSQL_TEST_DSN;真实 MySQL 以 1ms 上限执行派生表笛卡尔积慢查询,必须返回可读超时提示"
     }
   ]
 }

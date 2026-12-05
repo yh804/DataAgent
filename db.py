@@ -69,6 +69,8 @@ _FORBIDDEN_KEYWORDS = (
 )
 # 限制用户只能执行 SELECT 查询语句,拦截修改、删除、改动数据库结构的 SQL
 _FORBIDDEN_RE = re.compile(r"\b(" + "|".join(_FORBIDDEN_KEYWORDS) + r")\b", re.IGNORECASE)
+# 业务 SQL 不得读取 MySQL 系统元数据;元数据浏览由适配器的固定参数化查询单独实现
+_FORBIDDEN_SCHEMA_RE = re.compile(r"\binformation_schema\b", re.IGNORECASE)
 
 # 语句必须以 SELECT 或 WITH 开头(WITH 用于 CTE)
 _SELECT_PREFIX_RE = re.compile(r"^(select|with)\b", re.IGNORECASE)
@@ -149,11 +151,13 @@ def validate_select(sql: str, max_rows: int = DEFAULT_MAX_ROWS) -> str:
     # 允许结尾单个分号;去掉后若仍有分号,说明是多条语句
     body = cleaned[:-1].rstrip() if cleaned.endswith(";") else cleaned
     if ";" in body:
-        raise ValueError("检测到多条语句,只允许单条 SELECT / WITH")
+        raise ValueError("检测到多条语句,拒绝执行;只允许单条 SELECT / WITH")
 
     hit = _FORBIDDEN_RE.search(body)
     if hit:
         raise ValueError(f"SQL 含禁止关键字: {hit.group(0).upper()},拒绝执行")
+    if _FORBIDDEN_SCHEMA_RE.search(body):
+        raise ValueError("SQL 禁止访问 information_schema 系统元数据库")
 
     # 末尾没有 LIMIT 时补上,防止一次性拉全表
     if not _TRAILING_LIMIT_RE.search(body):
