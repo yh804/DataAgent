@@ -6,7 +6,7 @@
 **333** 个离线单元测试 · **24/26 (92.3%)** 回归用例通过 · 单轮沙箱耗时中位 **1.7 s** · **5** 个入口
 <!-- hero:end -->
 
-> 定位:**本地单用户工具**。只绑定 `127.0.0.1`,不做公网部署、不做鉴权、不做多租户。
+> 定位:**本地单用户工具**。只绑定 `127.0.0.1`;默认不鉴权,可选开启单令牌鉴权后再用于可信内网,不做多租户。
 
 ```bash
 git clone <your-repo-url> && cd model
@@ -130,6 +130,7 @@ ruff check . && pytest -q && python scripts/smoke.py
 | `DB_CACHE_TTL_SECONDS` | `600` | 缓存有效期秒数 |
 | `MYSQL_QUERY_TIMEOUT_MS` | `30000` | MySQL 单条 SQL 超时毫秒数(1000~300000) |
 | `DB_QUERY_TIMEOUT_SECONDS` | `30` | SQLite 单条查询超时秒数 |
+| `WEB_AUTH_TOKEN` | 空(关闭) | 单令牌鉴权;非空时除 `/api/health` 外都要求 `Authorization: Bearer` |
 
 > 完整配置项(含 `SANDBOX_IMAGE` / `SANDBOX_RUN_AS_ROOT` / `DOMAIN_PACK` / `EVAL_CASE_TIMEOUT` /
 > `DB_GUARD_TIMEOUT_SECONDS` / `DB_CACHE_MAX_MB` 等)及每个默认值的代码出处(file:line)见
@@ -219,6 +220,29 @@ python ask_db.py "examples/ecommerce.db" "按渠道统计 GMV,并列出 Top5 商
 - 公网部署建议**强制 BYOK + 按 IP 限流**(例如每分钟 N 次),否则服务端 Key 会被刷。
 
 完整步骤与风险说明见 [docs/deploy.md](docs/deploy.md)。
+
+### Web 鉴权(可选,默认关闭)
+
+默认不鉴权,本地单机体验不变。需要暴露到可信内网时,在启动前设置环境变量:
+
+```bash
+# PowerShell
+$env:WEB_AUTH_TOKEN = "<自选长随机串>"
+# macOS / Linux
+export WEB_AUTH_TOKEN="<自选长随机串>"
+```
+
+开启后:
+
+- 除 `GET /api/health` 外的所有请求都要求令牌,比较使用 `hmac.compare_digest`;
+- `/api/*` 未授权返回 `401 {"detail":"未授权"}`;
+- `/` 与 `/static/*` 未授权返回 401 极简登录页;登录后令牌存 `localStorage`,
+  并写入同源 Cookie 以便浏览器导航加载首页与静态资源;
+- 所有 `fetch`(含 SSE 流式请求)统一带 `Authorization: Bearer <token>`;
+  「⚙️ 模型设置」里的「退出登录」会清空本机令牌。
+
+这是**单令牌**方案:一个部署共用一个令牌,没有用户、角色或细粒度权限,多用户 / 权限模型不在当前范围。
+令牌只放环境变量或本机 `.env.local`,不要写进 `.env.example`、README 或提交到仓库。
 
 ---
 
@@ -362,7 +386,7 @@ iteration ≥ 3 → 结束;否则重试」路由,重试时把上一轮 `error_an
 
 ## 已知限制
 
-- 面向**单用户本地工具**:未做多用户、鉴权与并发隔离;Web 服务只绑 `127.0.0.1`、单 worker、全局串行执行;
+- 面向**单用户本地工具**:未做多用户与并发隔离;鉴权是可选单令牌(默认关闭),没有账号 / 权限模型;Web 服务只绑 `127.0.0.1`、单 worker、全局串行执行;
 - 沙箱只分析 CSV;xlsx 由主进程转成 CSV 后再进沙箱,parquet / json 等格式暂不支持;
 - Excel 仅支持 `.xlsx`,`.xls` 需额外安装 `xlrd`;
 - checkpointer 默认 SQLite,单实例本地文件,未做多进程并发写入隔离;

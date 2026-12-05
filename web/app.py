@@ -5,7 +5,8 @@
       进程级单例,多 worker 会导致检查点与 index.jsonl 竞争;
     - 所有图执行串行:全局 asyncio.Semaphore(1),第二个请求排队并收到 queued 事件;
     - 图执行一律 run_in_threadpool,绝不阻塞事件循环;
-    - 只绑 127.0.0.1,不做鉴权(本地单用户工具);
+    - 只绑 127.0.0.1;默认不做鉴权,配置 WEB_AUTH_TOKEN 后可开启单令牌鉴权
+      (见 web/auth.py,默认关闭,不改变本地单机行为);
     - 所有路径拼接先 resolve 再校验父目录,禁止路径穿越。
 
 只做加法：不改 run_agent / resume_agent 的返回结构,不改 eval 用例语义。
@@ -65,6 +66,7 @@ from prompts import GLOSSARY_CHECK_PROMPT, build_glossary_user_prompt
 from sandbox import cleanup_stale_staging
 from tools import describe_dataset
 from web import approval_policy
+from web.auth import AuthMiddleware
 from web.events import EventBridge, sse_stream
 from web.routers.databases import DB_LOCK as DB_CONNECT_LOCK
 
@@ -195,6 +197,9 @@ app = FastAPI(
     redoc_url=None,
     lifespan=_app_lifespan,
 )
+
+# 可选单令牌鉴权:WEB_AUTH_TOKEN 为空时中间件直接透传,默认行为不变
+app.add_middleware(AuthMiddleware)
 
 
 # ---------- 请求模型 ----------

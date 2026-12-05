@@ -63,6 +63,12 @@
 | `APPROVAL_POLICY` | `risk` | 审批分级:`risk` / `confirm` / `auto` | `web/approval_policy.py` | `approval_policy.py:48` |
 | `TRACE_ENABLED` | `true` | 是否写 `outputs/traces/*.json` | `trace.py` | `trace.py:43` |
 
+## Web 鉴权
+
+| 变量 | 默认值 | 作用 | 影响范围 | 出处 |
+|---|---|---|---|---|
+| `WEB_AUTH_TOKEN` | `""`(关闭) | 单令牌鉴权;非空时除 `GET /api/health` 外都要求 `Authorization: Bearer <token>`,比较使用 `hmac.compare_digest` | `web/auth.py` 中间件 → 全部 HTTP 路由 | `web/auth.py:27` / `web/auth.py:34` |
+
 ## 复现
 
 ```bash

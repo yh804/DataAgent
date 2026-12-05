@@ -8,12 +8,14 @@
     5. approval 非法 action → 400,edit 空 plan → 400;
     6. charts 路径穿越(../、绝对路径、%2e%2e)→ 404;
     7. runs 列表遇到坏 JSON 行跳过不崩;
-    8. _invoke_with_trace 合并调用方 callbacks 的回归测试。
+    8. _invoke_with_trace 合并调用方 callbacks 的回归测试;
+    9. 可选单令牌鉴权:默认关闭不破坏现有行为,开启后未授权 / 错误令牌均 401。
 """
 
 from __future__ import annotations
 
 import io
+import logging
 import os
 from trace import TraceCallbackHandler
 from types import SimpleNamespace
@@ -23,6 +25,13 @@ from starlette.testclient import TestClient
 
 import main
 import web.app as web_app
+import web.auth as web_auth
+
+
+@pytest.fixture(autouse=True)
+def _auth_disabled_by_default(monkeypatch):
+    """每个用例默认清空 WEB_AUTH_TOKEN,避免开发者本机环境变量影响回归。"""
+    monkeypatch.delenv("WEB_AUTH_TOKEN", raising=False)
 
 
 @pytest.fixture()
@@ -255,3 +264,83 @@ def test_progress_handler_filters_wrapper_chains():
         {"node": "planner", "phase": "end"},
         {"node": "summarize", "phase": "end"},
     ]
+
+
+# ---------- 9. 可选单令牌鉴权 ----------
+
+def test_auth_disabled_keeps_existing_behavior(client):
+    """未配置 WEB_AUTH_TOKEN 时首页与 API 都照旧放行。"""
+    assert client.get("/").status_code == 200
+    assert client.get("/api/datasets").status_code == 200
+
+
+def test_auth_rejects_missing_and_wrong_token(client, monkeypatch):
+    token = "test-auth-token"
+    monkeypatch.setenv("WEB_AUTH_TOKEN", token)
+
+    assert client.get("/api/datasets").status_code == 401
+    wrong = client.get("/api/datasets", headers={"Authorization": "Bearer wrong-token"})
+    assert wrong.status_code == 401
+    ok = client.get("/api/datasets", headers={"Authorization": f"Bearer {token}"})
+    assert ok.status_code == 200
+
+
+def test_auth_health_is_public(client, monkeypatch):
+    """/api/health 免鉴权,登录前也能探活。"""
+    monkeypatch.setenv("WEB_AUTH_TOKEN", "test-auth-token")
+    monkeypatch.setattr(web_app.shutil, "which", lambda name: None)
+    assert client.get("/api/health").status_code == 200
+
+
+def test_auth_protects_index_and_static(client, monkeypatch):
+    token = "test-auth-token"
+    monkeypatch.setenv("WEB_AUTH_TOKEN", token)
+
+    index = client.get("/")
+    assert index.status_code == 401
+    assert "text/html" in index.headers["content-type"]
+    assert "需要访问令牌" in index.text
+    assert client.get("/static/app.js").status_code == 401
+
+    headers = {"Authorization": f"Bearer {token}"}
+    assert client.get("/", headers=headers).status_code == 200
+    assert client.get("/static/app.js", headers=headers).status_code == 200
+
+
+def test_auth_accepts_cookie_for_navigation(client, monkeypatch):
+    """浏览器导航带不了 Authorization 头,登录页写入的 Cookie 必须能放行。"""
+    token = "test-auth-token"
+    monkeypatch.setenv("WEB_AUTH_TOKEN", token)
+    client.cookies.set("web_auth_token", token)
+    assert client.get("/").status_code == 200
+
+
+def test_auth_uses_constant_time_compare(client, monkeypatch):
+    calls: list[tuple[str, str]] = []
+    real_compare = web_auth.hmac.compare_digest
+
+    def spy(left, right):
+        calls.append((left, right))
+        return real_compare(left, right)
+
+    monkeypatch.setattr(web_auth.hmac, "compare_digest", spy)
+    monkeypatch.setenv("WEB_AUTH_TOKEN", "test-auth-token")
+    resp = client.get(
+        "/api/datasets", headers={"Authorization": "Bearer test-auth-token"}
+    )
+    assert resp.status_code == 200
+    assert calls, "令牌校验必须走 hmac.compare_digest"
+
+
+def test_auth_token_never_appears_in_logs_or_response(client, monkeypatch, caplog):
+    token = "very-secret-auth-token"
+    monkeypatch.setenv("WEB_AUTH_TOKEN", token)
+    with caplog.at_level(logging.DEBUG):
+        ok = client.get("/api/datasets", headers={"Authorization": f"Bearer {token}"})
+        denied = client.get(
+            "/api/datasets", headers={"Authorization": "Bearer not-the-token"}
+        )
+    assert ok.status_code == 200
+    assert denied.status_code == 401
+    assert token not in caplog.text
+    assert token not in denied.text

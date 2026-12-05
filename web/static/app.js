@@ -57,6 +57,75 @@ function llmHeaders() {
   return headers;
 }
 
+/* ---------- 访问令牌(仅服务端开启 WEB_AUTH_TOKEN 时使用) ---------- */
+
+const AUTH_TOKEN_KEY = "da_auth_token";
+
+function readAuthToken() {
+  return localStorage.getItem(AUTH_TOKEN_KEY) || "";
+}
+
+function authHeaders() {
+  const token = readAuthToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+function requestHeaders(extra) {
+  // 鉴权头 + BYOK 模型头统一合并;两者都为空时与默认请求等价
+  return { ...authHeaders(), ...llmHeaders(), ...(extra || {}) };
+}
+
+function authCookie(token) {
+  // 首页与静态资源由浏览器导航加载,带不了自定义头,只能靠同源 Cookie 放行
+  return `web_auth_token=${encodeURIComponent(token)}; Path=/; SameSite=Strict`;
+}
+
+function openAuthModal() {
+  const modal = $("#authModal");
+  if (!modal) return;
+  $("#authToken").value = readAuthToken();
+  const err = $("#authError");
+  err.textContent = "";
+  err.classList.add("hidden");
+  modal.classList.remove("hidden");
+  $("#authToken").focus();
+}
+
+function closeAuthModal() {
+  $("#authModal").classList.add("hidden");
+}
+
+function saveAuthToken(event) {
+  if (event) event.preventDefault();
+  const token = $("#authToken").value.trim();
+  const err = $("#authError");
+  if (!token) {
+    err.textContent = "请输入访问令牌";
+    err.classList.remove("hidden");
+    return;
+  }
+  localStorage.setItem(AUTH_TOKEN_KEY, token);
+  document.cookie = authCookie(token);
+  closeAuthModal();
+  toast("访问令牌已保存", "info");
+  // 重新探活:令牌正确时界面恢复,错误时会再次弹出输入框
+  loadHealth();
+}
+
+function logoutAuth() {
+  localStorage.removeItem(AUTH_TOKEN_KEY);
+  document.cookie = "web_auth_token=; Path=/; Max-Age=0; SameSite=Strict";
+  toast("已退出鉴权,页面将刷新", "info");
+  // 未开启鉴权时刷新无感;开启后回到登录页
+  setTimeout(() => location.reload(), 300);
+}
+
+function unauthorized() {
+  // 任一请求 401:弹出令牌输入框,用户保存后自行重试
+  openAuthModal();
+  return new Error("未授权:请输入访问令牌");
+}
+
 function updateSendState() {
   const btn = $("#btnSend");
   if (btn) btn.disabled = state.busy || state.uploading || !state.llmReady;
@@ -220,7 +289,8 @@ function renderMarkdown(container, mdText) {
 }
 
 async function apiGet(url) {
-  const resp = await fetch(url, { headers: llmHeaders() });
+  const resp = await fetch(url, { headers: requestHeaders() });
+  if (resp.status === 401) throw unauthorized();
   if (!resp.ok) {
     const body = await resp.json().catch(() => ({}));
     throw new Error(body.detail || `请求失败(${resp.status})`);
@@ -230,13 +300,14 @@ async function apiGet(url) {
 
 async function apiJson(url, method = "GET", body = null) {
   // 数据库管理端点统一走 JSON;错误 detail 直接展示给用户
-  const headers = llmHeaders();
+  const headers = requestHeaders();
   if (body) headers["Content-Type"] = "application/json";
   const resp = await fetch(url, {
     method,
     headers,
     body: body ? JSON.stringify(body) : undefined,
   });
+  if (resp.status === 401) throw unauthorized();
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) throw new Error(data.detail || `请求失败(${resp.status})`);
   return data;
@@ -246,10 +317,11 @@ async function apiJson(url, method = "GET", body = null) {
 async function ssePost(url, body, handlers, signal) {
   const resp = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...llmHeaders() },
+    headers: requestHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(body),
     signal,
   });
+  if (resp.status === 401) throw unauthorized();
   if (!resp.ok) {
     const err = await resp.json().catch(() => ({}));
     throw new Error(err.detail || `请求失败(${resp.status})`);
@@ -527,7 +599,15 @@ async function uploadFile(file) {
   const fd = new FormData();
   fd.append("file", file);
   try {
-    const resp = await fetch("/api/datasets", { method: "POST", body: fd });
+    const resp = await fetch("/api/datasets", {
+      method: "POST",
+      headers: requestHeaders(),
+      body: fd,
+    });
+    if (resp.status === 401) {
+      unauthorized();
+      return;
+    }
     const body = await resp.json().catch(() => ({}));
     if (!resp.ok) {
       setAttachHint(`上传失败:${body.detail || resp.status}`);
@@ -1043,7 +1123,14 @@ async function confirmDeleteSession(session) {
   if (!ok) return;
   try {
     // 会话与运行记录绑定:后端会连带删掉该 thread 的全部 runs,前端不再提供开关
-    const resp = await fetch(`/api/sessions/${session.thread_id}`, { method: "DELETE" });
+    const resp = await fetch(`/api/sessions/${session.thread_id}`, {
+      method: "DELETE",
+      headers: requestHeaders(),
+    });
+    if (resp.status === 401) {
+      unauthorized();
+      return;
+    }
     if (resp.status === 404) {
       // 已不存在:当作已删除处理
       removeSessionFromList(session.thread_id);
@@ -2183,7 +2270,14 @@ async function confirmDeleteRun(run) {
   if (!ok) return;
 
   try {
-    const resp = await fetch(`/api/runs/${encodeURIComponent(run.run_id)}`, { method: "DELETE" });
+    const resp = await fetch(`/api/runs/${encodeURIComponent(run.run_id)}`, {
+      method: "DELETE",
+      headers: requestHeaders(),
+    });
+    if (resp.status === 401) {
+      unauthorized();
+      return;
+    }
     if (resp.status === 404) {
       removeRunFromList(run.run_id);
       toast("记录已不存在");
@@ -2251,7 +2345,14 @@ async function confirmClearRuns() {
   });
   if (!ok) return;
   try {
-    const resp = await fetch("/api/runs", { method: "DELETE" });
+    const resp = await fetch("/api/runs", {
+      method: "DELETE",
+      headers: requestHeaders(),
+    });
+    if (resp.status === 401) {
+      unauthorized();
+      return;
+    }
     if (resp.status === 409) {
       toast("有会话正在执行,请稍后再清空");
       return;
@@ -2455,6 +2556,7 @@ function bindEvents() {
       closeDbModal();
       closeDbDetail();
       closeSettings();
+      closeAuthModal();
     }
   });
 
@@ -2468,6 +2570,14 @@ function bindEvents() {
   $("#settingsForm").addEventListener("submit", saveLlmSettings);
   $("#settingsModal").addEventListener("click", (e) => {
     if (e.target === $("#settingsModal")) closeSettings();
+  });
+
+  // 访问令牌(服务端开启 WEB_AUTH_TOKEN 时才会用到)
+  $("#btnLogout").onclick = logoutAuth;
+  $("#btnAuthCancel").onclick = closeAuthModal;
+  $("#authForm").addEventListener("submit", saveAuthToken);
+  $("#authModal").addEventListener("click", (e) => {
+    if (e.target === $("#authModal")) closeAuthModal();
   });
 
   // 拖拽上传:整个对话区显示「松开上传」遮罩

@@ -273,12 +273,34 @@
         <div class="db-form-actions">
           <button id="btnTestLlm" type="button" class="btn-ghost text-sm">测试连接</button>
           <button id="btnClearLlm" type="button" class="btn-ghost text-sm">清除</button>
+          <button id="btnLogout" type="button" class="btn-ghost text-sm">退出登录</button>
           <button id="btnSaveLlm" type="submit" class="btn-primary text-sm">保存</button>
         </div>
       </form>
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261113b"></script>
+  <!-- 访问令牌:仅当服务端配置 WEB_AUTH_TOKEN(单令牌鉴权)时出现 -->
+  <div id="authModal" class="hidden db-modal">
+    <div class="db-modal-box">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-base font-semibold text-slate-800">🔒 需要访问令牌</h3>
+        <button id="btnAuthCancel" type="button" class="btn-ghost text-xs">取消</button>
+      </div>
+      <form id="authForm" class="db-form" autocomplete="off">
+        <label class="db-field">
+          <span>访问令牌</span>
+          <input id="authToken" type="password" placeholder="部署时设置的 WEB_AUTH_TOKEN" autocomplete="current-password" />
+        </label>
+        <p class="db-form-tip">令牌只保存在本浏览器 localStorage,请求通过 Authorization: Bearer 头发送。</p>
+        <p id="authError" class="db-test-result hidden"></p>
+        <div class="db-form-actions">
+          <button type="submit" class="btn-primary text-sm">保存并重试</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=20261205a"></script>
 </body>
 </html>
