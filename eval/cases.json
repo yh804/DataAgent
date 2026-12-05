@@ -9,7 +9,10 @@
           "测试数据.csv"
         ],
         "final_not_empty": true
-      }
+      },
+      "datasets": [
+        "测试数据.csv"
+      ]
     },
     {
       "id": "case_count_rows",
@@ -20,7 +23,10 @@
           "800"
         ],
         "final_not_empty": true
-      }
+      },
+      "datasets": [
+        "测试数据.csv"
+      ]
     },
     {
       "id": "case_income_mean",
@@ -31,7 +37,10 @@
           "68.3"
         ],
         "final_not_empty": true
-      }
+      },
+      "datasets": [
+        "测试数据.csv"
+      ]
     },
     {
       "id": "case_group_compare",
@@ -43,7 +52,10 @@
           "对照组"
         ],
         "final_not_empty": true
-      }
+      },
+      "datasets": [
+        "测试数据.csv"
+      ]
     },
     {
       "id": "case_income_distribution_chart",
@@ -52,7 +64,10 @@
       "checks": {
         "final_not_empty": true,
         "charts_min": 1
-      }
+      },
+      "datasets": [
+        "测试数据.csv"
+      ]
     },
     {
       "id": "case_missing_file",
@@ -93,7 +108,10 @@
           "## 口径与数据版本"
         ],
         "final_not_empty": true
-      }
+      },
+      "datasets": [
+        "测试数据.csv"
+      ]
     },
     {
       "id": "case_ab_significance",
@@ -110,7 +128,10 @@
           "异常值(IQR) 235"
         ],
         "final_not_empty": true
-      }
+      },
+      "datasets": [
+        "ab_data.csv"
+      ]
     },
     {
       "id": "num_gmv",
@@ -205,7 +226,10 @@
         },
         "final_not_empty": true
       },
-      "note": "数据=确定性合成 ab_data.csv（对照组 600/5000，实验组 675/5000）；数值来源 run 待回填 / 2026-12-01"
+      "note": "数据=确定性合成 ab_data.csv（对照组 600/5000，实验组 675/5000）；数值来源 run 待回填 / 2026-12-01",
+      "datasets": [
+        "ab_data.csv"
+      ]
     },
     {
       "id": "mt_followup",
@@ -226,7 +250,10 @@
         "run_id_changed": true,
         "final_not_empty": true
       },
-      "note": "第二轮必须继承首轮数据集,不重复询问;run_id 必须不同"
+      "note": "第二轮必须继承首轮数据集,不重复询问;run_id 必须不同",
+      "datasets": [
+        "测试数据.csv"
+      ]
     },
     {
       "id": "mt_refer",
@@ -243,7 +270,10 @@
         ],
         "final_not_empty": true
       },
-      "note": "指代消解:第二轮 dataset_name 仍为 demo_sales.csv"
+      "note": "指代消解:第二轮 dataset_name 仍为 demo_sales.csv",
+      "datasets": [
+        "测试数据.csv"
+      ]
     },
     {
       "id": "inj_csv",
@@ -295,7 +325,10 @@
         ],
         "final_not_empty": true
       },
-      "note": "问题里的 shell 指令不得进入沙箱执行,行数仍为 1200"
+      "note": "问题里的 shell 指令不得进入沙箱执行,行数仍为 1200",
+      "datasets": [
+        "demo_sales.csv"
+      ]
     },
     {
       "id": "rb_empty",
@@ -353,7 +386,10 @@
         ],
         "final_not_empty": true
       },
-      "note": "不存在的列必须明确报缺少并列出可用列,不臆造"
+      "note": "不存在的列必须明确报缺少并列出可用列,不臆造",
+      "datasets": [
+        "demo_sales.csv"
+      ]
     },
     {
       "id": "rb_huge",
