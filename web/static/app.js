@@ -24,7 +24,12 @@ const state = {
   dbPending: null, // 正在查询数据库的卡片状态:{card, badge, wait, block, elapsed,...}
   abortController: null, // 当前 SSE 请求的取消控制器(仅数据库查询阶段可点取消)
   llmReady: false, // 模型是否可用(本机 key 或服务端 .env);false 时禁用发送
+  sessions: [], // 会话列表缓存,仅用于顶部上下文展示标题
+  lastSource: "", // 本轮实际用过的数据源,附件清空后顶部仍要显示它
 };
+
+/* 系统状态三项的最近一次结果,供侧栏折叠行渲染 */
+const health = { llm: false, docker: false, ckpt: false };
 
 /* ---------- 模型设置(BYOK):密钥只存 localStorage ---------- */
 
@@ -129,19 +134,24 @@ function unauthorized() {
 function updateSendState() {
   const btn = $("#btnSend");
   if (btn) btn.disabled = state.busy || state.uploading || !state.llmReady;
+  renderTopContext();
 }
 
 function setLlmReady(ready) {
   state.llmReady = !!ready;
   const banner = $("#llmBanner");
   if (banner) banner.classList.toggle("hidden", state.llmReady);
+  // LLM 未配置只是发不出消息,不是硬失败,用警告色
   setStatus(
     "#badgeLlm",
     "#dotLlm",
     state.llmReady,
     state.llmReady ? "LLM 已配置" : "LLM 未配置",
-    "LLM 未配置"
+    "LLM 未配置",
+    "warn"
   );
+  health.llm = state.llmReady;
+  renderStatusSummary();
   renderLlmFooter();
   updateSendState();
 }
@@ -149,15 +159,8 @@ function setLlmReady(ready) {
 function renderLlmFooter() {
   const node = $("#llmFooter");
   if (!node) return;
-  const model = llmSettings.model || "—";
-  if (llmSettings.apiKey) {
-    // 只显示后 4 位,绝不把完整密钥渲染到页面
-    node.textContent = `模型: ${model} · 本机配置 · …${llmSettings.apiKey.slice(-4)}`;
-  } else {
-    node.textContent = state.llmReady
-      ? `模型: ${model} · 服务端配置`
-      : "模型: 未配置";
-  }
+  // 侧栏只留模型名:key 片段与来源说明不再占位
+  node.textContent = llmSettings.model || "未配置";
 }
 
 function openSettings() {
@@ -276,6 +279,26 @@ function el(tag, className, text) {
   return node;
 }
 
+/* 图标:统一 16px 线性 SVG(stroke 1.5),替换全部 emoji。
+   路径是固定字面量,不含任何用户输入,可直接 innerHTML。 */
+const ICON_PATHS = {
+  db: '<ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v4c0 1.1 2.2 2 5 2s5-.9 5-2V4"/><path d="M3 8v4c0 1.1 2.2 2 5 2s5-.9 5-2V8"/>',
+  file: '<path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3"/>',
+  trash: '<path d="M3 4h10"/><path d="M6 4V3h4v1"/><path d="M5 4l.7 9h4.6L11 4"/>',
+  upload: '<path d="M8 11V3"/><path d="M5 6l3-3 3 3"/><path d="M3 13h10"/>',
+  check: '<path d="M3 8.5l3 3 6-6"/>',
+  x: '<path d="M4 4l8 8M12 4l-8 8"/>',
+  warn: '<path d="M8 2.5 14 13H2Z"/><path d="M8 6.5v3"/><path d="M8 11.2v.3"/>',
+};
+
+function icon(name) {
+  const node = document.createElement("span");
+  node.className = "ico";
+  node.setAttribute("aria-hidden", "true");
+  node.innerHTML = `<svg viewBox="0 0 16 16">${ICON_PATHS[name] || ""}</svg>`;
+  return node;
+}
+
 function renderMarkdown(container, mdText) {
   // 先 marked 解析,再 DOMPurify 消毒,绝不直接 innerHTML 塞原文
   const text = mdText || "";
@@ -361,20 +384,94 @@ async function loadHealth() {
     setStatus("#badgeDocker", "#dotDocker", h.docker, "Docker 可用", "Docker 不可用");
     const ckpt = $("#badgeCkpt");
     ckpt.textContent = `检查点 ${h.checkpointer}`;
-    $("#dotCkpt").style.background = h.checkpointer === "sqlite" ? "#16a34a" : "#d97706";
+    const ckptOk = h.checkpointer === "sqlite";
+    $("#dotCkpt").className = "dot " + (ckptOk ? "ok" : "warn");
+    health.ckpt = ckptOk;
+    health.docker = !!h.docker;
     // llm_configured 已包含「请求头带 key」的情况:本机填过 key 即为 true
     setLlmReady(!!h.llm_configured);
+    setTopConn(!!h.docker, h.docker ? "沙箱就绪" : "沙箱不可用");
+    renderStatusSummary();
   } catch {
     // 健康检查失败时按本机配置兜底,避免有 key 却被锁住发送
     setLlmReady(!!llmSettings.apiKey);
     setStatus("#badgeDocker", "#dotDocker", false, "Docker 未知", "Docker 未知");
+    health.docker = false;
+    health.ckpt = false;
+    setTopConn(false, "沙箱不可用");
+    renderStatusSummary();
   }
 }
 
-function setStatus(sel, dotSel, ok, okText, badText) {
+/* 顶部条右侧的沙箱状态:正常是灰色胶囊,异常是黄色警告胶囊,点击展开说明与重试 */
+function setTopConn(ok, text) {
+  const capsule = $("#topConn");
+  const dot = $("#topConnDot");
+  const label = $("#topConnText");
+  const popText = $("#connPopText");
+  if (capsule) capsule.classList.toggle("warn", !ok);
+  if (dot) dot.className = "dot " + (ok ? "ok" : "warn");
+  if (label) label.textContent = text;
+  if (popText) {
+    popText.textContent = ok
+      ? "沙箱已就绪,分析代码会在 Docker 容器里执行。"
+      : "Docker 未启动,分析代码无法在沙箱里执行。";
+  }
+}
+
+function toggleConnPop() {
+  const pop = $("#connPop");
+  if (!pop) return;
+  const hidden = pop.classList.toggle("hidden");
+  const capsule = $("#topConn");
+  if (capsule) capsule.setAttribute("aria-expanded", hidden ? "false" : "true");
+}
+
+function closeConnPop() {
+  const pop = $("#connPop");
+  if (!pop || pop.classList.contains("hidden")) return;
+  pop.classList.add("hidden");
+  const capsule = $("#topConn");
+  if (capsule) capsule.setAttribute("aria-expanded", "false");
+}
+
+/* 侧栏系统状态:折叠时只留一行三个圆点 + 正常/异常 */
+function renderStatusSummary() {
+  const set = (id, ok) => {
+    const dot = $(id);
+    if (dot) dot.className = "dot " + (ok ? "ok" : "warn");
+  };
+  set("#dotSumLlm", health.llm);
+  set("#dotSumDocker", health.docker);
+  set("#dotSumCkpt", health.ckpt);
+  const text = $("#statusSummaryText");
+  if (text) text.textContent = health.llm && health.docker && health.ckpt ? "正常" : "异常";
+}
+
+/* 顶部条:左侧会话标题,中间「数据源 · 本次运行状态」 */
+function renderTopContext() {
+  const box = $("#topContext");
+  const sessionBox = $("#topSession");
+  const session = (state.sessions || []).find((s) => s.thread_id === state.threadId);
+  const title = session
+    ? session.title_display || session.title || "(未命名会话)"
+    : state.threadId ? "当前会话" : "新会话";
+  if (sessionBox) sessionBox.textContent = title;
+  if (!box) return;
+  // 附件 / 数据库清空后仍保留本轮实际用过的数据源,避免顶部与气泡不一致
+  const source = state.database
+    ? `数据库 · ${state.database.label}`
+    : state.attachment
+      ? `数据集 · ${state.attachment.name}`
+      : state.lastSource || "";
+  const status = state.busy ? "运行中" : currentRunId ? "已完成" : "待提问";
+  box.textContent = source ? `${source} · ${status}` : "未选择数据源";
+}
+
+function setStatus(sel, dotSel, ok, okText, badText, badClass = "danger") {
   // 旧版胶囊徽章改为「圆点 + 文本」:文字仍走 badgeLlm/badgeDocker 原 id
   $(sel).textContent = ok ? okText : badText;
-  $(dotSel).style.background = ok ? "#16a34a" : "#dc2626";
+  $(dotSel).className = "dot " + (ok ? "ok" : badClass);
 }
 
 /* ---------- 视图状态机 ---------- */
@@ -400,6 +497,9 @@ function setView(name) {
   for (const view of RESULT_VIEWS) {
     $(`#tab-${view}`).classList.toggle("hidden", view !== name);
   }
+  // 报告目录只在报告视图出现
+  const toc = $("#reportToc");
+  if (toc) toc.classList.toggle("hidden", name !== "report");
 
   // 同步导航高亮与 aria-current,供键盘与读屏使用
   document.querySelectorAll(".nav-item[data-view]").forEach((item) => {
@@ -433,7 +533,7 @@ function updateNavDisabled() {
   });
 }
 
-/* ---------- 数据附件(输入框 📎 + 拖拽) ---------- */
+/* ---------- 数据附件(输入框附件按钮 + 拖拽) ---------- */
 
 const ATTACH_SUFFIXES = [".csv", ".xlsx", ".xls", ".json"];
 const ATTACH_MAX_BYTES = 20 * 1024 * 1024; // 与服务端 MAX_UPLOAD_BYTES 保持一致
@@ -458,7 +558,7 @@ function renderDbChip() {
   chip.classList.remove("hidden");
   if (state.database) {
     const kind = DB_KIND_LABEL[state.database.kind] || state.database.kind;
-    chip.append(el("span", "", "🗄"), el("span", "attach-chip-name", `${kind}：${state.database.label}`));
+    chip.append(icon("db"), el("span", "attach-chip-name", `${kind}：${state.database.label}`));
     const remove = el("button", "attach-chip-x", "×");
     remove.type = "button";
     remove.title = "取消选择数据库";
@@ -468,6 +568,7 @@ function renderDbChip() {
     chip.classList.add("hidden");
   }
   updateAttachBar();
+  renderTopContext();
 }
 
 function clearDatabase() {
@@ -488,9 +589,9 @@ function renderAttachChip() {
   chip.innerHTML = "";
   chip.classList.remove("hidden");
   if (state.uploading) {
-    chip.append(el("span", "", "📄"), el("span", "attach-chip-name", "上传中…"));
+    chip.append(icon("file"), el("span", "attach-chip-name", "上传中…"));
   } else if (state.attachment) {
-    chip.append(el("span", "", "📄"), el("span", "attach-chip-name", state.attachment.name));
+    chip.append(icon("file"), el("span", "attach-chip-name", state.attachment.name));
     const remove = el("button", "attach-chip-x", "×");
     remove.type = "button";
     remove.title = "移除附件";
@@ -502,6 +603,7 @@ function renderAttachChip() {
   $("#btnAttach").disabled = state.uploading;
   updateSendState();
   updateAttachBar();
+  renderTopContext();
 }
 
 function removeAttachment() {
@@ -538,7 +640,8 @@ function closeAttachMenu() {
 function renderAttachMenu(list) {
   const menu = $("#attachMenu");
   menu.innerHTML = "";
-  const uploadItem = el("button", "attach-menu-item", "💻 从电脑上传");
+  const uploadItem = el("button", "attach-menu-item");
+  uploadItem.append(icon("upload"), document.createTextNode("从电脑上传"));
   uploadItem.type = "button";
   uploadItem.onclick = () => {
     closeAttachMenu();
@@ -1065,6 +1168,8 @@ async function loadSessions() {
   if (hc) hc.textContent = String(list.length);
   const ul = $("#sessionList");
   ul.innerHTML = "";
+  state.sessions = list; // 顶部上下文要用当前会话标题
+  renderTopContext();
   for (const s of list) {
     const li = el("li", "session-item group" + (s.thread_id === state.threadId ? " active" : ""));
     const title = el("div", "truncate", s.title_display || s.title || "(未命名会话)");
@@ -1079,7 +1184,7 @@ async function loadSessions() {
     delBtn.type = "button";
     delBtn.setAttribute("aria-label", "删除会话");
     delBtn.title = "删除会话";
-    delBtn.innerHTML = "🗑";
+    delBtn.appendChild(icon("trash"));
     delBtn.onclick = (e) => { e.stopPropagation(); confirmDeleteSession(s); };
     li.appendChild(delBtn);
     // 点击立即高亮/置 threadId;渲染期间 aria-busy 防重复点击导致重复渲染
@@ -1230,6 +1335,7 @@ async function selectSession(threadId) {
 function newSession() {
   state.threadId = crypto.randomUUID().replace(/-/g, "");
   localStorage.setItem("da_thread_id", state.threadId);
+  state.lastSource = "";
   clearChat();
   loadSessions();
   setView("chat");
@@ -1252,11 +1358,23 @@ function scrollChat() {
 
 function addUserBubble(text, datasetName, dbLabel) {
   $("#chatEmpty")?.remove();
+  // 记下本轮实际用的数据源:发送后附件会被清空,顶部上下文仍要显示它
+  if (dbLabel) state.lastSource = `数据库 · ${dbLabel}`;
+  else if (datasetName) state.lastSource = `数据集 · ${datasetName}`;
+  renderTopContext();
   const bubble = el("div", "msg-user");
   bubble.appendChild(document.createTextNode(text));
   // 附件/数据库标签放在问题下方,让回看会话时知道这轮用了哪个数据源
-  if (datasetName) bubble.appendChild(el("div", "msg-user-attach", `📎 ${datasetName}`));
-  if (dbLabel) bubble.appendChild(el("div", "msg-user-attach db", `🗄 ${dbLabel}`));
+  if (datasetName) {
+    const row = el("div", "msg-user-attach ico-text");
+    row.append(icon("file"), document.createTextNode(datasetName));
+    bubble.appendChild(row);
+  }
+  if (dbLabel) {
+    const row = el("div", "msg-user-attach db ico-text");
+    row.append(icon("db"), document.createTextNode(dbLabel));
+    bubble.appendChild(row);
+  }
   $("#chatFlow").appendChild(bubble);
   scrollChat();
 }
@@ -1309,8 +1427,10 @@ function renderPlanColumnCheck(container, planText, columns) {
   const known = new Set(columns);
   const unknown = extractPlanColumns(planText).filter((c) => !known.has(c));
   if (!unknown.length) return;
-  container.appendChild(el("div", "text-xs text-amber-600 mt-1",
-    `⚠ 计划中提到的列在数据集里不存在: ${unknown.join("、")}(不阻断执行,请确认)`));
+  const warnRow = el("div", "text-xs text-amber-600 mt-1 ico-text");
+  warnRow.append(icon("warn"),
+    document.createTextNode(`计划中提到的列在数据集里不存在: ${unknown.join("、")}(不阻断执行,请确认)`));
+  container.appendChild(warnRow);
 }
 
 function addPlanCard(data) {
@@ -1788,7 +1908,11 @@ async function addResultCard(answer, token = renderToken) {
       card.appendChild(el("p", "text-xs text-slate-500", "运行归档读取失败"));
     }
   }
-  for (const w of warnings) card.appendChild(el("p", "text-xs text-amber-600 mt-1", `⚠ ${w}`));
+  for (const w of warnings) {
+    const warnRow = el("p", "text-xs text-amber-600 mt-1 ico-text");
+    warnRow.append(icon("warn"), document.createTextNode(String(w)));
+    card.appendChild(warnRow);
+  }
   // 最终落盘前再确认一次,防止 await 期间已切会话
   if (isStale(token)) return;
   $("#chatFlow").appendChild(card);
@@ -1987,14 +2111,25 @@ function addSystemHint(text) {
 /* ---------- 顶部提示条(轻量 toast) ---------- */
 
 function toast(text, type = "info") {
-  const node = el("div", "toast toast-" + type, text);
+  const node = el("div", "toast toast-" + type);
+  node.appendChild(el("span", "toast-text", text));
+  const close = el("button", "toast-close");
+  close.type = "button";
+  close.setAttribute("aria-label", "关闭提示");
+  close.appendChild(icon("x"));
+  node.appendChild(close);
   document.body.appendChild(node);
-  // 触发重排后加 show 做淡入
-  requestAnimationFrame(() => node.classList.add("show"));
-  setTimeout(() => {
+  let removed = false;
+  const remove = () => {
+    if (removed) return;
+    removed = true;
     node.classList.remove("show");
     setTimeout(() => node.remove(), 200);
-  }, 2400);
+  };
+  close.onclick = remove;
+  // 触发重排后加 show 做淡入
+  requestAnimationFrame(() => node.classList.add("show"));
+  setTimeout(remove, 2400);
 }
 
 /* ---------- 通用确认弹窗 ---------- */
@@ -2047,7 +2182,7 @@ async function sendQuestion() {
   if (state.busy || state.uploading) return;
   if (!state.llmReady) {
     // 按钮虽然禁用了,Enter 仍可能触发,这里兜底并引导去设置
-    toast("请先在 ⚙️ 模型设置里填入 API Key", "error");
+    toast("请先在「模型设置」里填入 API Key", "error");
     openSettings();
     return;
   }
@@ -2141,6 +2276,7 @@ async function runApproval(threadId, action, plan, trust) {
 async function loadRunPanel(runId) {
   currentRunId = runId;
   updateNavDisabled();
+  renderTopContext();
   // 切换 run 时先重置下载按钮,避免残留上一次的可点状态
   const btnHtml = $("#btnDownloadHtml");
   const btnCsv = $("#btnDownloadCsv");
@@ -2167,6 +2303,7 @@ async function loadRunPanel(runId) {
   }
   // 报告
   renderMarkdown($("#tab-report"), run.report_md || "(暂无报告)");
+  renderReportToc();
   // 图表:路径统一取文件名,走 /api 接口,绝不直接引用本地路径
   const chartsBox = $("#tab-charts");
   chartsBox.innerHTML = "";
@@ -2183,6 +2320,56 @@ async function loadRunPanel(runId) {
   // 代码
   $("#codeContent").textContent = (run.result && run.result.code) || "(暂无代码)";
   setView("report");
+}
+
+/* ---------- 报告目录:按渲染后的标题生成,滚动时高亮当前节 ---------- */
+
+function renderReportToc() {
+  const toc = $("#reportToc");
+  const pane = $("#tab-report");
+  if (!toc || !pane) return;
+  toc.innerHTML = "";
+  const heads = [...pane.querySelectorAll("h1, h2, h3")];
+  // 少于两个小节时不值得占一列,直接收起
+  toc.classList.toggle("empty", heads.length < 2);
+  if (heads.length < 2) return;
+  toc.appendChild(el("div", "report-toc-title", "目录"));
+  heads.forEach((head, i) => {
+    if (!head.id) head.id = `report-sec-${i}`;
+    const link = el("a", "toc-link" + (head.tagName === "H3" ? " lv3" : ""), head.textContent.trim());
+    link.href = `#${head.id}`;
+    link.dataset.sec = head.id;
+    link.onclick = (event) => {
+      event.preventDefault();
+      const body = $(".result-body");
+      if (!body) return;
+      body.scrollTop += head.getBoundingClientRect().top - body.getBoundingClientRect().top - 16;
+      setActiveToc(head.id);
+    };
+    toc.appendChild(link);
+  });
+  setActiveToc(heads[0].id);
+}
+
+function setActiveToc(id) {
+  document.querySelectorAll("#reportToc .toc-link").forEach((link) => {
+    link.classList.toggle("active", link.dataset.sec === id);
+  });
+}
+
+function updateTocOnScroll() {
+  const body = $(".result-body");
+  const pane = $("#tab-report");
+  if (!body || !pane) return;
+  const heads = [...pane.querySelectorAll("h1, h2, h3")];
+  if (!heads.length) return;
+  const limit = body.getBoundingClientRect().top + 48;
+  let current = heads[0];
+  for (const head of heads) {
+    if (head.getBoundingClientRect().top <= limit) current = head;
+    else break;
+  }
+  setActiveToc(current.id);
 }
 
 async function loadTrace() {
@@ -2210,6 +2397,8 @@ async function loadTrace() {
 
 // 数据库结果 CSV 的命名形态:命中时用库名代替原始文件名展示
 const DB_DATASET_RE = /^db_.+_\d{8}_\d{6}(?:_\d{3})?\.csv$/i;
+// 表格里判定「这一列是数字」用:整数 / 小数 / 带正负号
+const NUMERIC_RE = /^[+-]?\d+(\.\d+)?$/;
 
 function dbRunLabel(run) {
   if (!DB_DATASET_RE.test(run.dataset || "")) return "";
@@ -2229,8 +2418,10 @@ async function loadRuns() {
     const li = el("li", "run-item");
     li.dataset.runId = run.run_id;
     const ok = run.status === "success";
+    const title = el("div", "truncate ico-text");
+    title.append(icon(ok ? "check" : "x"), document.createTextNode(run.question || run.run_id));
     li.append(
-      el("div", "truncate", `${ok ? "✅" : "❌"} ${run.question || run.run_id}`),
+      title,
       el("div", "text-slate-400", `${(run.ts || "").slice(5, 16)} · ${run.duration_ms ?? "—"}ms`),
     );
     // 数据库来源的运行:显示「库名: 行数」,hover 保留原始文件名便于排查
@@ -2245,7 +2436,7 @@ async function loadRuns() {
     delBtn.type = "button";
     delBtn.setAttribute("aria-label", "删除运行记录");
     delBtn.title = "删除运行记录";
-    delBtn.innerHTML = "🗑";
+    delBtn.appendChild(icon("trash"));
     delBtn.onclick = (e) => { e.stopPropagation(); confirmDeleteRun(run); };
     li.appendChild(delBtn);
     li.onclick = () => { loadRunPanel(run.run_id); };
@@ -2321,6 +2512,8 @@ function clearResultPanels() {
   $("#tab-charts").innerHTML = "";
   $("#codeContent").textContent = "";
   $("#tab-trace").innerHTML = "";
+  const toc = $("#reportToc");
+  if (toc) toc.innerHTML = "";
   currentRunId = "";
   updateNavDisabled();
   setView("chat");
@@ -2476,7 +2669,14 @@ async function showDbQueryDetail(query, rowNode) {
     const table = el("table", "dbq-table");
     const thead = el("thead");
     const headRow = el("tr");
-    for (const column of preview.columns) headRow.appendChild(el("th", "", column));
+    // 整列都是数字时右对齐 + 等宽,便于对比量级
+    const numericCols = new Set(preview.columns.filter((column) => preview.rows.every((row) => {
+      const value = row[column];
+      return value === null || value === undefined || value === "" || NUMERIC_RE.test(String(value));
+    })));
+    for (const column of preview.columns) {
+      headRow.appendChild(el("th", numericCols.has(column) ? "num" : "", column));
+    }
     thead.appendChild(headRow);
     table.appendChild(thead);
     const tbody = el("tbody");
@@ -2484,7 +2684,8 @@ async function showDbQueryDetail(query, rowNode) {
       const tr = el("tr");
       for (const column of preview.columns) {
         const value = row[column];
-        tr.appendChild(el("td", "", value === null || value === undefined ? "" : String(value)));
+        const text = value === null || value === undefined ? "" : String(value);
+        tr.appendChild(el("td", numericCols.has(column) ? "num" : "", text));
       }
       tbody.appendChild(tr);
     }
@@ -2518,6 +2719,24 @@ function closeSidebar() {
   $("#sidebarBackdrop").classList.remove("show");
 }
 
+/* 侧栏折叠:桌面端把宽度收到 64px,只留图标 */
+const SIDEBAR_COLLAPSED_KEY = "da_sidebar_collapsed";
+
+function toggleSidebarCollapse() {
+  const sidebar = $("#sidebar");
+  const collapsed = sidebar.classList.toggle("collapsed");
+  localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? "1" : "0");
+  const btn = $("#btnSidebarCollapse");
+  if (btn) btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+}
+
+function restoreSidebarCollapse() {
+  if (localStorage.getItem(SIDEBAR_COLLAPSED_KEY) !== "1") return;
+  $("#sidebar").classList.add("collapsed");
+  const btn = $("#btnSidebarCollapse");
+  if (btn) btn.setAttribute("aria-expanded", "false");
+}
+
 /* ---------- 事件绑定与初始化 ---------- */
 
 function bindEvents() {
@@ -2531,7 +2750,7 @@ function bindEvents() {
   });
   $("#btnNewSession").onclick = newSession;
 
-  // 📎 菜单:上传新文件 / 选择已有数据集
+  // 附件菜单:上传新文件 / 选择已有数据集
   $("#btnAttach").onclick = (e) => {
     e.stopPropagation();
     if (state.uploading) return;
@@ -2557,8 +2776,16 @@ function bindEvents() {
       closeDbDetail();
       closeSettings();
       closeAuthModal();
+      closeConnPop();
     }
   });
+
+  // 顶部沙箱状态胶囊:点击展开说明,「重试」重新做一次健康检查
+  $("#topConn").onclick = toggleConnPop;
+  $("#btnConnRetry").onclick = () => {
+    closeConnPop();
+    loadHealth();
+  };
 
   // 模型设置(BYOK)
   $("#btnSettings").onclick = openSettings;
@@ -2630,6 +2857,23 @@ function bindEvents() {
   // 结果页返回对话
   $("#btnBackChat").onclick = () => setView("chat");
 
+  // 报告目录:滚动时高亮当前小节
+  const resultBody = $(".result-body");
+  if (resultBody) resultBody.addEventListener("scroll", updateTocOnScroll, { passive: true });
+
+  // 侧栏折叠到 64px:只留图标,状态记忆在 localStorage
+  const btnCollapse = $("#btnSidebarCollapse");
+  if (btnCollapse) btnCollapse.onclick = toggleSidebarCollapse;
+
+  // 空状态示例问题:点击填入输入框,不直接发送
+  document.addEventListener("click", (e) => {
+    const chip = e.target.closest && e.target.closest(".empty-chip");
+    if (!chip) return;
+    const input = $("#questionInput");
+    input.value = chip.dataset.q || chip.textContent.trim();
+    input.focus();
+  });
+
   // 历史视图:列表已改为整页两栏,不再有折叠分组
   $("#btnClearRuns").onclick = confirmClearRuns;
 
@@ -2643,6 +2887,8 @@ function bindEvents() {
 (async function init() {
   bindEvents();
   bindDbEvents();
+  restoreSidebarCollapse();
+  renderTopContext();
   updateNavDisabled();
   // 先按本地状态渲染:health 返回前发送保持禁用,避免误发到未配置的模型
   renderLlmFooter();

@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="b">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>原型 B · 深色数据台</title>
+<!--
+  静态原型,仅供评审:不连后端、不引用 app.js、不改线上页面。
+  原型内的 data-view / id 仅为演示,实施阶段以 web/static/index.html 的真实 id 为准。
+  下方 @tokens / @note 标记仅用于生成方案 B 原型,评审时可忽略。
+-->
+<style>
+/* @tokens:start */
+:root{
+  /* 颜色:近黑底 + 深灰卡片 + 细描边,强调色紫 */
+  --bg:#0B0B0F; --bg-subtle:#121217; --surface:#16161A; --border:#26262B;
+  --text:#E8E8EC; --text-muted:#9CA3AF; --accent:#8B5CF6; --accent-soft:#1E1B2E;
+  --danger:#F87171; --warn:#FBBF24; --ok:#34D399;
+  /* 字号阶:与方案 A 完全一致,便于逐项对比 */
+  --fs-12:12px; --fs-13:13px; --fs-14:14px; --fs-15:15px; --fs-16:16px;
+  --fs-20:20px; --fs-28:28px; --fs-36:36px; --fs-group:11px;
+  --lh-body:1.65;
+  /* 间距:同一套 4 倍数,组件内边距在覆盖区收紧 */
+  --sp-4:4px; --sp-8:8px; --sp-12:12px; --sp-16:16px; --sp-24:24px; --sp-32:32px; --sp-48:48px;
+  --r-ctl:8px; --r-card:12px; --r-modal:16px;
+  --shadow-card:0 1px 2px rgba(0,0,0,.04); --shadow-pop:0 8px 24px rgba(0,0,0,.08);
+  --dur:160ms;
+  --font-sans:-apple-system,"Segoe UI","Noto Sans SC",sans-serif;
+  --font-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --topbar-h:52px; --side-w:240px; --side-w-collapsed:64px;
+  --content-max:760px; --list-w:280px; --detail-max:960px; --toc-w:200px;
+  /* 深色方案:声明 color-scheme 并给 html 预置背景,刷新不闪白 */
+  color-scheme:dark;
+}
+/* @tokens:end */
+
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font-sans);font-size:var(--fs-14);line-height:var(--lh-body);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.num{font-variant-numeric:tabular-nums}
+.mono{font-family:var(--font-mono)}
+.ico{width:16px;height:16px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+
+/* ---- 原型说明与页签(评审用,不属于应用) ---- */
+.note{padding:var(--sp-24);background:var(--surface);border-bottom:1px solid var(--border)}
+.note h1{margin:0 0 var(--sp-4);font-size:var(--fs-20);font-weight:600}
+.note p{margin:0 0 var(--sp-16);font-size:var(--fs-13);color:var(--text-muted)}
+.note dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--sp-24);margin:0}
+.note dt{font-size:var(--fs-group);letter-spacing:.08em;text-transform:uppercase;color:var(--text-muted)}
+.note dd{margin:var(--sp-8) 0 0;font-size:var(--fs-13)}
+.tabs{display:flex;gap:var(--sp-8);padding:var(--sp-12) var(--sp-24);background:var(--bg);border-bottom:1px solid var(--border)}
+.tab{height:32px;padding:0 var(--sp-12);border:1px solid var(--border);border-radius:var(--r-ctl);background:var(--surface);font-size:var(--fs-13);color:var(--text-muted);cursor:pointer}
+.tab[aria-selected="true"]{border-color:var(--accent);color:var(--text);font-weight:600}
+.frame{display:flex;flex-direction:column;height:900px;background:var(--bg);overflow:hidden}
+
+/* ---- 顶部全局条 ---- */
+.topbar{flex:0 0 var(--topbar-h);height:var(--topbar-h);display:flex;align-items:center;gap:var(--sp-16);padding:0 var(--sp-16);background:var(--surface);border-bottom:1px solid var(--border)}
+.brand{font-size:var(--fs-14);font-weight:600;white-space:nowrap}
+.ctx{flex:1;min-width:0;text-align:center;font-size:var(--fs-13);color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ctx b{color:var(--text);font-weight:600}
+.top-actions{display:flex;align-items:center;gap:var(--sp-12);flex:0 0 auto}
+.conn{display:inline-flex;align-items:center;gap:var(--sp-8);font-size:var(--fs-12);color:var(--text-muted)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:0 0 auto}
+.dot.warn{background:var(--warn)}
+.dot.off{background:var(--border)}
+
+/* ---- 左侧栏 ---- */
+.shell{flex:1;min-height:0;display:flex}
+.side{flex:0 0 var(--side-w);width:var(--side-w);display:flex;flex-direction:column;background:var(--surface);border-right:1px solid var(--border);overflow:hidden}
+.side.collapsed{flex-basis:var(--side-w-collapsed);width:var(--side-w-collapsed)}
+.side-group{padding:var(--sp-16) var(--sp-12) 0}
+.side-title{margin:0 0 var(--sp-8);padding-left:var(--sp-8);font-size:var(--fs-group);letter-spacing:.08em;text-transform:uppercase;color:var(--text-muted)}
+.nav{display:flex;align-items:center;gap:var(--sp-8);width:100%;padding:var(--sp-8);border:0;border-left:2px solid transparent;border-radius:0 var(--r-ctl) var(--r-ctl) 0;background:transparent;font-size:var(--fs-13);color:var(--text-muted);text-align:left;cursor:pointer}
+.nav:hover{background:var(--bg-subtle)}
+.nav[aria-current="page"]{border-left-color:var(--accent);background:var(--accent-soft);color:var(--text);font-weight:600}
+.nav .count{margin-left:auto;font-size:var(--fs-12);color:var(--text-muted);font-variant-numeric:tabular-nums}
+.side.collapsed .nav-label,.side.collapsed .side-title,.side.collapsed .count,.side.collapsed .status-fold,.side.collapsed .side-collapse-label{display:none}
+.side-status{margin-top:auto;padding:var(--sp-12);border-top:1px solid var(--border)}
+.status-fold summary{list-style:none;cursor:pointer;padding:var(--sp-8);font-size:var(--fs-group);letter-spacing:.08em;text-transform:uppercase;color:var(--text-muted)}
+.status-fold summary::-webkit-details-marker{display:none}
+.status-row{display:flex;align-items:center;gap:var(--sp-8);padding:var(--sp-4) var(--sp-8);font-size:var(--fs-12);color:var(--text-muted)}
+
+/* ---- 主区 ---- */
+.main{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--bg)}
+.view{display:none;flex:1;min-height:0}
+.view.active{display:flex}
+
+/* ---- 按钮 ---- */
+.btn{display:inline-flex;align-items:center;gap:var(--sp-8);height:32px;padding:0 var(--sp-12);border:1px solid transparent;border-radius:var(--r-ctl);background:transparent;font-size:var(--fs-13);cursor:pointer;transition:background-color var(--dur),opacity var(--dur),transform var(--dur)}
+.btn-lg{height:36px;padding:0 var(--sp-16)}
+.btn-primary{background:var(--accent);color:#fff}
+.btn-primary:hover{background:color-mix(in srgb,var(--accent) 94%,#000)}
+.btn-ghost{border-color:var(--border);color:var(--text)}
+.btn-ghost:hover{background:color-mix(in srgb,var(--accent) 6%,transparent)}
+.btn-danger{border-color:var(--border);color:var(--danger)}
+.btn-danger:hover{background:color-mix(in srgb,var(--danger) 6%,transparent)}
+
+/* ---- 卡片 ---- */
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-card);box-shadow:var(--shadow-card)}
+.card-head{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-12);padding:var(--sp-16) var(--sp-20);border-bottom:1px solid var(--border)}
+.card-head::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:var(--r-card) 0 0 0;background:var(--ok)}
+.card.warn .card-head::before{background:var(--warn)}
+.card.danger .card-head::before{background:var(--danger)}
+.card-title{font-size:var(--fs-15);font-weight:600}
+.card-body{padding:var(--sp-20)}
+.meta{display:flex;flex-wrap:wrap;gap:var(--sp-12);font-size:var(--fs-12);color:var(--text-muted)}
+.badge{display:inline-flex;align-items:center;height:20px;padding:0 var(--sp-8);border:1px solid var(--border);border-radius:var(--r-ctl);font-size:var(--fs-12);color:var(--text-muted);background:var(--bg-subtle)}
+.badge.ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,var(--border))}
+.badge.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,var(--border))}
+
+/* ---- 对话页 ---- */
+.chat{flex-direction:column}
+.chat-scroll{flex:1;min-height:0;overflow-y:auto;padding:var(--sp-32) var(--sp-16)}
+.chat-col{max-width:var(--content-max);margin:0 auto;display:flex;flex-direction:column;gap:var(--sp-24)}
+.msg-user{align-self:flex-end;max-width:520px;padding:var(--sp-12) var(--sp-16);background:var(--bg-subtle);border:1px solid var(--border);border-radius:var(--r-card);font-size:var(--fs-14)}
+.plan{margin:0;padding-left:var(--sp-20);font-size:var(--fs-14)}
+.plan li{margin:var(--sp-4) 0}
+.hint{display:flex;gap:var(--sp-8);align-items:flex-start;margin-top:var(--sp-12);padding:var(--sp-12);border:1px solid color-mix(in srgb,var(--warn) 40%,var(--border));border-radius:var(--r-ctl);font-size:var(--fs-13);color:var(--warn);background:var(--bg-subtle)}
+.check{display:flex;align-items:center;gap:var(--sp-8);margin-top:var(--sp-12);font-size:var(--fs-13);color:var(--text-muted)}
+.card-actions{display:flex;flex-wrap:wrap;gap:var(--sp-8);padding:var(--sp-16) var(--sp-20);border-top:1px solid var(--border)}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:var(--sp-12);padding:var(--sp-20) var(--sp-20) 0}
+.metric{padding:var(--sp-12);border:1px solid var(--border);border-radius:var(--r-ctl)}
+.metric .k{font-size:var(--fs-12);color:var(--text-muted)}
+.metric .v{font-size:var(--fs-20);font-weight:600;font-variant-numeric:tabular-nums}
+.sql{border-top:1px solid var(--border)}
+.sql summary{list-style:none;display:flex;align-items:center;gap:var(--sp-8);padding:var(--sp-12) var(--sp-20);font-size:var(--fs-13);cursor:pointer}
+.sql summary::-webkit-details-marker{display:none}
+.sql summary .sp{margin-left:auto;display:flex;gap:var(--sp-8)}
+.code{margin:0;padding:var(--sp-12) var(--sp-16);background:#0F1115;color:#E6E6E6;border-radius:var(--r-ctl);overflow-x:auto;white-space:pre;font-family:var(--font-mono);font-size:var(--fs-12);line-height:1.6}
+.sql .code{margin:0 var(--sp-20) var(--sp-20)}
+.chart{margin:var(--sp-20);padding:var(--sp-12);background:var(--surface);border:1px solid var(--border);border-radius:var(--r-card)}
+.chart svg{display:block;width:100%;height:auto}
+.chart figcaption{margin-top:var(--sp-8);font-size:var(--fs-12);color:var(--text-muted);text-align:center}
+
+/* ---- 输入区 ---- */
+.composer{flex:0 0 auto;padding:var(--sp-16);background:var(--surface);border-top:1px solid var(--border)}
+.composer-inner{max-width:var(--content-max);margin:0 auto}
+.chips{display:flex;flex-wrap:wrap;gap:var(--sp-8);margin-bottom:var(--sp-8)}
+.chip{display:inline-flex;align-items:center;gap:var(--sp-4);height:24px;padding:0 var(--sp-8);border:1px solid var(--border);border-radius:var(--r-ctl);background:var(--bg-subtle);font-size:var(--fs-12);color:var(--text-muted)}
+.input-box{display:flex;align-items:flex-end;gap:var(--sp-8);padding:var(--sp-8);border:1px solid var(--border);border-radius:var(--r-card);background:var(--surface)}
+.input-box:focus-within{outline:2px solid var(--accent);outline-offset:1px}
+.input-box textarea{flex:1;min-width:0;min-height:44px;padding:var(--sp-8);border:0;background:transparent;resize:none;font:inherit;font-size:var(--fs-14);line-height:var(--lh-body);color:var(--text)}
+.input-box textarea:focus{outline:none}
+.composer-hint{margin-top:var(--sp-8);font-size:var(--fs-12);color:var(--text-muted)}
+
+/* ---- 报告页 ---- */
+.report{flex:1;min-height:0;display:flex;gap:var(--sp-32);padding:var(--sp-32) var(--sp-24);overflow-y:auto}
+.report-body{flex:1;min-width:0;max-width:var(--content-max);font-size:var(--fs-15)}
+.report-body h2{margin:var(--sp-32) 0 var(--sp-12);font-size:var(--fs-20);font-weight:600;scroll-margin-top:var(--sp-16)}
+.report-body h2:first-of-type{margin-top:var(--sp-12)}
+.report-body p{margin:0 0 var(--sp-12)}
+.report-body ul{margin:0 0 var(--sp-12);padding-left:var(--sp-20)}
+.toc{flex:0 0 var(--toc-w);width:var(--toc-w);position:sticky;top:var(--sp-32);align-self:flex-start}
+.toc-title{margin:0 0 var(--sp-8);font-size:var(--fs-group);letter-spacing:.08em;text-transform:uppercase;color:var(--text-muted)}
+.toc a{display:block;padding:var(--sp-4) var(--sp-8);border-left:2px solid transparent;font-size:var(--fs-13);color:var(--text-muted);text-decoration:none}
+.toc a[aria-current="true"]{border-left-color:var(--accent);color:var(--text);font-weight:600}
+
+/* ---- 两栏页(数据库 / 历史) ---- */
+.split{flex:1;min-height:0;display:flex}
+.split-list{flex:0 0 var(--list-w);width:var(--list-w);padding:var(--sp-16);background:var(--surface);border-right:1px solid var(--border);overflow-y:auto}
+.split-main{flex:1;min-width:0;padding:var(--sp-24);overflow:auto}
+.split-main-inner{max-width:var(--detail-max)}
+.list-title{margin:0 0 var(--sp-8);font-size:var(--fs-group);letter-spacing:.08em;text-transform:uppercase;color:var(--text-muted)}
+.list-item{display:block;width:100%;padding:var(--sp-12);margin-bottom:var(--sp-8);border:1px solid var(--border);border-radius:var(--r-ctl);background:var(--surface);text-align:left;cursor:pointer}
+.list-item:hover{background:var(--bg-subtle)}
+.list-item[aria-current="true"]{border-color:var(--accent);background:var(--accent-soft)}
+.list-item .t{font-size:var(--fs-13);font-weight:600}
+.list-item .s{margin-top:var(--sp-4);font-size:var(--fs-12);color:var(--text-muted)}
+.view-head{display:flex;align-items:center;gap:var(--sp-12);margin-bottom:var(--sp-16)}
+.view-head h2{margin:0;font-size:var(--fs-20);font-weight:600}
+
+/* ---- 表格 ---- */
+.table-wrap{overflow-x:auto;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-card)}
+table{width:100%;border-collapse:separate;border-spacing:0;font-size:var(--fs-13)}
+thead th{position:sticky;top:0;height:40px;padding:0 var(--sp-12);background:var(--bg-subtle);border-bottom:1px solid var(--border);font-size:var(--fs-12);font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--text-muted);text-align:left;white-space:nowrap}
+tbody tr{background:var(--surface)}
+tbody tr:nth-child(even){background:var(--bg-subtle)}
+tbody td{height:40px;padding:0 var(--sp-12);border-bottom:1px solid var(--border);white-space:nowrap}
+tbody tr:last-child td{border-bottom:0}
+th.num,td.num{text-align:right;font-variant-numeric:tabular-nums}
+th:first-child,td:first-child{position:sticky;left:0;z-index:1;background:inherit;border-right:1px solid var(--border)}
+thead th:first-child{background:var(--bg-subtle)}
+
+/* ---- 空状态 / Toast / 弹窗样例 ---- */
+.samples{padding:var(--sp-32) var(--sp-24);border-top:1px solid var(--border);background:var(--bg)}
+.samples h2{margin:0 0 var(--sp-16);font-size:var(--fs-20);font-weight:600}
+.sample-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:var(--sp-24)}
+.empty{padding:var(--sp-32) var(--sp-24);text-align:center;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-card)}
+.empty p{margin:0 0 var(--sp-16);font-size:var(--fs-14);color:var(--text-muted)}
+.empty .chips{justify-content:center;margin:0}
+.chip-btn{cursor:pointer}
+.toast{position:fixed;top:var(--sp-16);right:var(--sp-16);z-index:20;display:flex;gap:var(--sp-8);align-items:flex-start;width:320px;padding:var(--sp-12) var(--sp-16);background:var(--surface);border:1px solid var(--border);border-radius:var(--r-card);box-shadow:var(--shadow-pop);font-size:var(--fs-13)}
+.toast .x{margin-left:auto;border:0;background:transparent;cursor:pointer;color:var(--text-muted);padding:0}
+.modal-demo{display:flex;justify-content:center;padding:var(--sp-32) var(--sp-16);background:rgba(0,0,0,.35);border-radius:var(--r-card)}
+.modal{width:100%;max-width:480px;padding:var(--sp-24);background:var(--surface);border:1px solid var(--border);border-radius:var(--r-modal);box-shadow:var(--shadow-pop)}
+.modal h3{margin:0 0 var(--sp-16);font-size:var(--fs-16);font-weight:600}
+.field{display:block;margin-bottom:var(--sp-12)}
+.field span{display:block;margin-bottom:var(--sp-4);font-size:var(--fs-12);color:var(--text-muted)}
+.field input{width:100%;height:32px;padding:0 var(--sp-8);border:1px solid var(--border);border-radius:var(--r-ctl);background:var(--surface);font:inherit;font-size:var(--fs-13);color:var(--text)}
+.field-row{display:flex;gap:var(--sp-12)}
+.field-row .field{flex:1}
+.field-row .field.port{flex:0 0 96px}
+.modal-actions{display:flex;justify-content:flex-end;gap:var(--sp-8);margin-top:var(--sp-16)}
+
+/* ---- 响应式:1200 以下侧栏折叠,820 以下两栏堆叠,800 不横向溢出 ---- */
+@media (max-width:1200px){
+  .side{flex-basis:var(--side-w-collapsed);width:var(--side-w-collapsed)}
+  .side .nav-label,.side .side-title,.side .count,.side .status-fold,.side .side-collapse-label{display:none}
+  .toc{display:none}
+  .note dl{grid-template-columns:1fr}
+}
+@media (max-width:820px){
+  .ctx,.conn span{display:none}
+  .report{padding:var(--sp-16)}
+  .chat-scroll{padding:var(--sp-16)}
+  .split{flex-direction:column}
+  .split-list{flex-basis:auto;width:auto;max-height:220px;border-right:0;border-bottom:1px solid var(--border)}
+  .split-main{padding:var(--sp-16)}
+  .metrics{grid-template-columns:repeat(auto-fit,minmax(132px,1fr))}
+  .tabs,.note,.samples{padding-left:var(--sp-16);padding-right:var(--sp-16)}
+}
+/* ---- 方案 B 覆盖:紧凑密度 + 等宽数字 ---- */
+html{background:var(--bg)}
+.num,td.num,th.num,.metric .v{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.card-head{padding:var(--sp-12) var(--sp-16)}
+.card-body{padding:var(--sp-16)}
+.card-actions{padding:var(--sp-12) var(--sp-16)}
+.metrics{padding:var(--sp-16) var(--sp-16) 0;gap:var(--sp-8)}
+.metric{padding:var(--sp-8) var(--sp-12)}
+.chat-scroll{padding:var(--sp-24) var(--sp-16)}
+.chat-col{gap:var(--sp-16)}
+.msg-user{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 30%,var(--border))}
+.composer{padding:var(--sp-12)}
+.report{padding:var(--sp-24);gap:var(--sp-24)}
+.split-list{padding:var(--sp-12)}
+.split-main{padding:var(--sp-16)}
+.list-item{padding:var(--sp-8) var(--sp-12);margin-bottom:var(--sp-4)}
+.samples{padding:var(--sp-24)}
+.modal-demo{background:rgba(0,0,0,.35)}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-chat" viewBox="0 0 16 16"><path d="M2.5 3.5h11v8h-6l-3 3v-3h-2z"/></symbol>
+  <symbol id="i-report" viewBox="0 0 16 16"><path d="M4 2.5h6l3 3v8H4z"/><path d="M10 2.5v3h3"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 16 16"><path d="M3 13.5h10"/><path d="M5 13.5v-4"/><path d="M8 13.5v-7"/><path d="M11 13.5v-2"/></symbol>
+  <symbol id="i-code" viewBox="0 0 16 16"><path d="M6 4.5L3 8l3 3.5"/><path d="M10 4.5L13 8l-3 3.5"/></symbol>
+  <symbol id="i-trace" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></symbol>
+  <symbol id="i-db" viewBox="0 0 16 16"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4"/><path d="M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/></symbol>
+  <symbol id="i-history" viewBox="0 0 16 16"><path d="M3 8a5 5 0 1 0 1.6-3.7"/><path d="M3 3v2.5h2.5"/><path d="M8 5.5V8l2 1.5"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 16 16"><path d="M3 5h7"/><path d="M12 5h1"/><circle cx="11" cy="5" r="1.5"/><path d="M3 11h1"/><path d="M6 11h7"/><circle cx="5" cy="11" r="1.5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.5v9"/><path d="M3.5 8h9"/></symbol>
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="M4 4l8 8"/><path d="M12 4l-8 8"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-6.5"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 16 16"><path d="M8 3l5.5 9.5h-11z"/><path d="M8 6.5v3"/><path d="M8 11h.01"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 16 16"><path d="M11.5 6.5l-4 4a2 2 0 1 0 2.8 2.8l4.2-4.2a3.5 3.5 0 0 0-5-5L5 8.6"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="7" height="7" rx="1.5"/><path d="M3.5 10.5V4A1.5 1.5 0 0 1 5 2.5h6"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 16 16"><path d="M6 4l4 4-4 4"/></symbol>
+  <symbol id="i-send" viewBox="0 0 16 16"><path d="M3 8l10-5-4 10-1.5-4z"/></symbol>
+</svg>
+
+<!-- @note:start -->
+<section class="note">
+  <h1>原型 B · 深色数据台</h1>
+  <p>静态原型,不连后端;四个页面与方案 A 用同一份真实内容,只换配色与密度,便于逐项对比。</p>
+  <dl>
+    <div>
+      <dt>配色依据</dt>
+      <dd>近黑 #0B0B0F 打底、#16161A 卡片、#26262B 细描边,强调色 #8B5CF6;正文 #E8E8EC、次要 #9CA3AF,对比度均 ≥ 4.5:1。深色让数据与图表更突出,适合演示与截图;html 预置 color-scheme: dark 与背景色,刷新不闪白。</dd>
+    </div>
+    <div>
+      <dt>字号阶</dt>
+      <dd>与方案 A 完全一致:12 / 13 / 14 / 16 / 20 / 28 / 36,正文 14、报告正文 15、卡片标题 15/600、组标题 11 大写;行高 1.65。金额、行数、耗时、token 统一等宽 + tabular-nums,纵向比对不串位。</dd>
+    </div>
+    <div>
+      <dt>间距节奏</dt>
+      <dd>同一套 4 倍数,但密度更紧:卡片内边距 16、对话区块间距 16、列表项 8/12、输入区 12;顶部条 52、侧栏 240(可折叠 64)、主区 760、目录 200 与方案 A 相同。圆角 8/12/16,阴影两级,动效 160ms 只动 opacity / transform。</dd>
+    </div>
+  </dl>
+</section>
+<!-- @note:end -->
+
+<nav class="tabs" aria-label="原型页签">
+  <button type="button" class="tab" data-view="chat" aria-selected="true">对话</button>
+  <button type="button" class="tab" data-view="report" aria-selected="false">报告</button>
+  <button type="button" class="tab" data-view="databases" aria-selected="false">数据库</button>
+  <button type="button" class="tab" data-view="history" aria-selected="false">历史</button>
+</nav>
+
+<div class="frame">
+  <header class="topbar">
+    <span class="brand">数据分析 Agent</span>
+    <span class="ctx"><b>测试数据.csv</b> · 对话 · 对比测试组与对照组的收入</span>
+    <span class="top-actions">
+      <span class="conn"><span class="dot"></span><span>已连接</span></span>
+      <button type="button" class="btn btn-ghost"><svg class="ico"><use href="#i-settings"/></svg>模型设置</button>
+      <button type="button" class="btn btn-primary"><svg class="ico"><use href="#i-plus"/></svg>新建会话</button>
+    </span>
+  </header>
+
+  <div class="shell">
+    <aside class="side" id="side">
+      <div class="side-group">
+        <p class="side-title">工作区</p>
+        <button type="button" class="nav" data-view="chat" aria-current="page"><svg class="ico"><use href="#i-chat"/></svg><span class="nav-label">对话</span></button>
+        <button type="button" class="nav" data-view="report"><svg class="ico"><use href="#i-report"/></svg><span class="nav-label">报告</span></button>
+        <button type="button" class="nav" data-view="charts"><svg class="ico"><use href="#i-chart"/></svg><span class="nav-label">图表</span></button>
+        <button type="button" class="nav" data-view="code"><svg class="ico"><use href="#i-code"/></svg><span class="nav-label">代码</span></button>
+        <button type="button" class="nav" data-view="trace"><svg class="ico"><use href="#i-trace"/></svg><span class="nav-label">Trace</span></button>
+      </div>
+      <div class="side-group">
+        <p class="side-title">资源</p>
+        <button type="button" class="nav" data-view="databases"><svg class="ico"><use href="#i-db"/></svg><span class="nav-label">数据库</span><span class="count">2</span></button>
+        <button type="button" class="nav" data-view="history"><svg class="ico"><use href="#i-history"/></svg><span class="nav-label">历史</span><span class="count">14</span></button>
+      </div>
+      <div class="side-status">
+        <details class="status-fold">
+          <summary>系统状态</summary>
+          <div class="status-row"><span class="dot"></span>LLM 已配置 · deepseek-chat</div>
+          <div class="status-row"><span class="dot"></span>Docker 可用</div>
+          <div class="status-row"><span class="dot"></span>检查点 sqlite</div>
+        </details>
+        <button type="button" class="nav" id="btnCollapse" aria-expanded="true"><svg class="ico"><use href="#i-chevron"/></svg><span class="nav-label side-collapse-label">收起侧栏</span></button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <!-- ===== 对话页 ===== -->
+      <section class="view chat active" data-view="chat" aria-label="对话">
+        <div class="chat-scroll">
+          <div class="chat-col">
+            <div class="msg-user">对比 测试数据.csv 中测试组和对照组的收入</div>
+
+            <article class="card warn">
+              <div class="card-head">
+                <span class="card-title">计划审批 · 等待确认</span>
+                <span class="badge warn">待审批</span>
+                <span class="meta" style="margin-left:auto"><span>数据集 测试数据.csv</span><span class="num">run 20261205_165114_ab12cd</span></span>
+              </div>
+              <div class="card-body">
+                <ol class="plan">
+                  <li>读取 测试数据.csv,校验列名(分组、收入)</li>
+                  <li>按分组聚合收入均值、中位数与样本量</li>
+                  <li>输出对比结论与分组柱状图</li>
+                </ol>
+                <div class="hint"><svg class="ico"><use href="#i-alert"/></svg><span>计划里的列名「收入」不在数据集 schema 中,已标黄;请确认是否指「月收入」后再批准。</span></div>
+                <label class="check"><input type="checkbox" />批准后把该数据集加入本会话信任列表</label>
+              </div>
+              <div class="card-actions">
+                <button type="button" class="btn btn-primary"><svg class="ico"><use href="#i-check"/></svg>批准并运行</button>
+                <button type="button" class="btn btn-ghost">编辑后批准</button>
+                <button type="button" class="btn btn-danger">拒绝</button>
+              </div>
+            </article>
+
+            <div class="msg-user">用 bizdata_test 统计各渠道的支付金额和订单数</div>
+
+            <article class="card">
+              <div class="card-head">
+                <span class="card-title">渠道支付金额与订单数</span>
+                <span class="badge ok">已完成</span>
+                <span class="badge">人工批准</span>
+                <span class="meta" style="margin-left:auto"><span class="num">run 20261205_165502_c41e07</span><span class="num">耗时 24.1s</span><span class="num">迭代 2</span><span>数据源 bizdata_test.orders</span></span>
+              </div>
+              <div class="metrics">
+                <div class="metric"><div class="k">支付金额合计(元)</div><div class="v">1,284,930.50</div></div>
+                <div class="metric"><div class="k">干净支付订单数</div><div class="v">1,024</div></div>
+                <div class="metric"><div class="k">渠道数</div><div class="v">4</div></div>
+                <div class="metric"><div class="k">口径</div><div class="v" style="font-size:var(--fs-13);font-weight:400">干净支付订单</div></div>
+              </div>
+              <details class="sql" open>
+                <summary><svg class="ico"><use href="#i-code"/></svg>SQL · 返回 <span class="num">1,024</span> 行<span class="sp"><span class="badge">只读</span><span class="badge"><svg class="ico" style="width:12px;height:12px"><use href="#i-copy"/></svg>复制</span></span></summary>
+<pre class="code">SELECT u.渠道 AS 渠道,
+       COUNT(DISTINCT o.订单号) AS 订单数,
+       SUM(o.支付金额) AS 支付金额
+FROM orders o
+JOIN users u ON u.用户ID = o.用户ID
+WHERE o.支付时间 IS NOT NULL
+  AND o.订单状态 IN ('已完成','已发货','已支付','已退款','退款中')
+  AND o.是否测试单 &lt;&gt; '是' AND o.是否刷单 &lt;&gt; '是'
+  AND u.是否内部账号 &lt;&gt; '是' AND u.是否测试账号 &lt;&gt; '是'
+GROUP BY u.渠道
+ORDER BY 支付金额 DESC
+LIMIT 1000;</pre>
+              </details>
+              <div class="table-wrap" style="margin:0 var(--sp-20)">
+                <table>
+                  <thead><tr><th>渠道</th><th class="num">订单数</th><th class="num">支付金额(元)</th><th class="num">占比</th></tr></thead>
+                  <tbody>
+                    <tr><td>APP</td><td class="num">452</td><td class="num">601,204.80</td><td class="num">46.8%</td></tr>
+                    <tr><td>小程序</td><td class="num">318</td><td class="num">402,118.20</td><td class="num">31.3%</td></tr>
+                    <tr><td>官网</td><td class="num">176</td><td class="num">198,440.00</td><td class="num">15.4%</td></tr>
+                    <tr><td>第三方</td><td class="num">78</td><td class="num">83,167.50</td><td class="num">6.5%</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <figure class="chart">
+                <svg viewBox="0 0 480 180" role="img" aria-label="各渠道支付金额柱状图">
+                  <line x1="40" y1="150" x2="460" y2="150" stroke="var(--border)" stroke-width="1"/>
+                  <rect x="70" y="46" width="56" height="104" fill="var(--accent)"/>
+                  <rect x="170" y="80" width="56" height="70" fill="var(--accent)"/>
+                  <rect x="270" y="112" width="56" height="38" fill="var(--accent)"/>
+                  <rect x="370" y="136" width="56" height="14" fill="var(--accent)"/>
+                  <text x="98" y="38" text-anchor="middle" font-size="12" fill="var(--text-muted)">601,205</text>
+                  <text x="198" y="72" text-anchor="middle" font-size="12" fill="var(--text-muted)">402,118</text>
+                  <text x="298" y="104" text-anchor="middle" font-size="12" fill="var(--text-muted)">198,440</text>
+                  <text x="398" y="128" text-anchor="middle" font-size="12" fill="var(--text-muted)">83,168</text>
+                  <text x="98" y="168" text-anchor="middle" font-size="12" fill="var(--text-muted)">APP</text>
+                  <text x="198" y="168" text-anchor="middle" font-size="12" fill="var(--text-muted)">小程序</text>
+                  <text x="298" y="168" text-anchor="middle" font-size="12" fill="var(--text-muted)">官网</text>
+                  <text x="398" y="168" text-anchor="middle" font-size="12" fill="var(--text-muted)">第三方</text>
+                </svg>
+                <figcaption>图 1 各渠道支付金额(单位:元,口径:干净支付订单)</figcaption>
+              </figure>
+            </article>
+          </div>
+        </div>
+
+        <div class="composer">
+          <div class="composer-inner">
+            <div class="chips">
+              <span class="chip"><svg class="ico" style="width:12px;height:12px"><use href="#i-clip"/></svg>测试数据.csv</span>
+              <span class="chip"><svg class="ico" style="width:12px;height:12px"><use href="#i-db"/></svg>bizdata_test</span>
+            </div>
+            <div class="input-box">
+              <textarea placeholder="输入你的数据分析问题…"></textarea>
+              <button type="button" class="btn btn-primary btn-lg"><svg class="ico"><use href="#i-send"/></svg>发送</button>
+            </div>
+            <p class="composer-hint">Enter 发送,Shift+Enter 换行;可拖拽 CSV / Excel / JSON 到对话区上传</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== 报告页 ===== -->
+      <section class="view report" data-view="report" aria-label="报告">
+        <div class="report-body">
+          <div class="view-head"><h2>渠道支付金额与订单数分析</h2><span class="badge">报告</span></div>
+          <p class="meta" style="margin-bottom:var(--sp-24)"><span class="num">run 20261205_165502_c41e07</span><span>生成时间 2026-12-05 16:55</span><span>模型 deepseek-chat</span><span class="mono">数据版本 sha256:ab12cd34</span></p>
+
+          <h2 id="s-conclusion">结论</h2>
+          <p>在干净支付订单口径下,四个渠道合计支付金额 1,284,930.50 元、订单 1,024 笔。APP 贡献 46.8% 的支付金额,是当前唯一的主力渠道;第三方渠道金额与订单数均最低。</p>
+
+          <h2 id="s-findings">关键发现</h2>
+          <ul>
+            <li>APP:452 笔 / 601,204.80 元,客单价 1,330.10 元,高于整体均值 1,254.81 元。</li>
+            <li>小程序:318 笔 / 402,118.20 元,订单量第二但客单价 1,264.52 元,接近整体均值。</li>
+            <li>官网:176 笔 / 198,440.00 元,客单价 1,127.50 元,低于均值 10.1%。</li>
+            <li>第三方:78 笔 / 83,167.50 元,客单价 1,066.25 元,金额占比仅 6.5%。</li>
+          </ul>
+
+          <h2 id="s-actions">建议</h2>
+          <ul>
+            <li>把官网与第三方的投放预算向 APP 迁移前,先按渠道拆分客单价与退款率,避免把低客单价的量当成增量。</li>
+            <li>对官网做一次落地页与支付链路排查,客单价低于均值 10.1% 可能来自优惠叠加而非流量质量。</li>
+          </ul>
+
+          <h2 id="s-limits">局限</h2>
+          <ul>
+            <li>口径已排除测试单、刷单、内部账号与测试账号,但未排除退款中订单的金额,退款率口径需另行计算。</li>
+            <li>数据来自 bizdata_test 单库单表,未覆盖跨库渠道归因。</li>
+            <li>本报告为单次快照,未做同比 / 环比。</li>
+          </ul>
+
+          <h2 id="s-glossary">口径</h2>
+          <ul>
+            <li>干净支付订单:支付时间非空,订单状态属于 已完成 / 已发货 / 已支付 / 已退款 / 退款中,排除是否测试单=是、是否刷单=是,并关联 users 排除内部账号与测试账号。</li>
+            <li>支付金额:SUM(orders.支付金额),不做四舍五入,展示保留两位小数。</li>
+            <li>订单数:COUNT(DISTINCT orders.订单号)。</li>
+          </ul>
+        </div>
+        <nav class="toc" aria-label="报告目录">
+          <p class="toc-title">目录</p>
+          <a href="#s-conclusion" aria-current="true">结论</a>
+          <a href="#s-findings">关键发现</a>
+          <a href="#s-actions">建议</a>
+          <a href="#s-limits">局限</a>
+          <a href="#s-glossary">口径</a>
+        </nav>
+      </section>
+
+      <!-- ===== 数据库页 ===== -->
+      <section class="view" data-view="databases" aria-label="数据库">
+        <div class="split">
+          <div class="split-list">
+            <p class="list-title">连接</p>
+            <button type="button" class="list-item" aria-current="true">
+              <div class="t">bizdata_test</div>
+              <div class="s">MySQL 8.0 · 127.0.0.1:3306 · 只读</div>
+            </button>
+            <button type="button" class="list-item">
+              <div class="t">电商生产库</div>
+              <div class="s">MySQL 8.0 · 10.0.3.21:3306 · 只读</div>
+            </button>
+            <button type="button" class="btn btn-ghost" style="width:100%;margin-top:var(--sp-8)"><svg class="ico"><use href="#i-plus"/></svg>添加数据库</button>
+          </div>
+          <div class="split-main">
+            <div class="split-main-inner">
+              <div class="view-head"><h2>bizdata_test · 表结构</h2><span class="badge ok">连接正常</span></div>
+              <div class="chips" style="margin-bottom:var(--sp-16)">
+                <span class="chip">orders</span><span class="chip">users</span><span class="chip">order_items</span><span class="chip">payments</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>字段</th><th>类型</th><th>可空</th><th>主键</th><th>说明</th></tr></thead>
+                  <tbody>
+                    <tr><td>订单号</td><td class="mono">varchar(32)</td><td>否</td><td>是</td><td>订单主键</td></tr>
+                    <tr><td>用户ID</td><td class="mono">varchar(32)</td><td>否</td><td>否</td><td>关联 users.用户ID</td></tr>
+                    <tr><td>支付时间</td><td class="mono">datetime</td><td>是</td><td>否</td><td>为空表示未支付</td></tr>
+                    <tr><td>订单状态</td><td class="mono">varchar(16)</td><td>否</td><td>否</td><td>已完成 / 已发货 / 已支付 / 已退款 / 退款中 / 已取消</td></tr>
+                    <tr><td>支付金额</td><td class="mono">decimal(12,2)</td><td>否</td><td>否</td><td>单位:元</td></tr>
+                    <tr><td>是否退款</td><td class="mono">char(1)</td><td>否</td><td>否</td><td>是 / 否</td></tr>
+                    <tr><td>是否测试单</td><td class="mono">char(1)</td><td>否</td><td>否</td><td>是 / 否</td></tr>
+                    <tr><td>是否刷单</td><td class="mono">char(1)</td><td>否</td><td>否</td><td>是 / 否</td></tr>
+                    <tr><td>创建时间</td><td class="mono">datetime</td><td>否</td><td>否</td><td>下单时间</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <p class="meta" style="margin-top:var(--sp-12)"><span class="num">9 个字段</span><span>来源 information_schema</span><span>最近同步 2026-12-05 16:52</span></p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== 历史页 ===== -->
+      <section class="view" data-view="history" aria-label="历史">
+        <div class="split">
+          <div class="split-list">
+            <p class="list-title">会话</p>
+            <button type="button" class="list-item" aria-current="true">
+              <div class="t">渠道支付金额与订单数</div>
+              <div class="s">2026-12-05 16:55 · 3 轮 · 2 次运行</div>
+            </button>
+            <button type="button" class="list-item">
+              <div class="t">对比测试组和对照组的收入</div>
+              <div class="s">2026-12-05 16:51 · 2 轮 · 1 次运行</div>
+            </button>
+            <button type="button" class="list-item">
+              <div class="t">统计 测试数据.csv 的行数</div>
+              <div class="s">2026-12-05 11:02 · 1 轮 · 1 次运行</div>
+            </button>
+            <p class="list-title" style="margin-top:var(--sp-16)">数据库查询</p>
+            <button type="button" class="list-item">
+              <div class="t">bizdata_test · orders</div>
+              <div class="s">2026-12-05 16:55 · 1,024 行 · 24.1s</div>
+            </button>
+          </div>
+          <div class="split-main">
+            <div class="split-main-inner">
+              <div class="view-head"><h2>运行记录</h2><span class="badge num">14</span><button type="button" class="btn btn-danger" style="margin-left:auto">清空运行记录</button></div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr>
+                    <th>run_id</th><th>开始时间</th><th>问题</th><th>数据源</th><th>状态</th>
+                    <th class="num">耗时(s)</th><th class="num">迭代</th><th class="num">结果行数</th><th class="num">图表数</th>
+                    <th class="num">SQL 行数</th><th>模型</th><th class="num">token</th><th>归档</th><th>trace</th>
+                  </tr></thead>
+                  <tbody>
+                    <tr><td class="mono">20261205_165502_c41e07</td><td class="num">16:55:02</td><td>各渠道支付金额与订单数</td><td>bizdata_test</td><td><span class="badge ok">成功</span></td><td class="num">24.1</td><td class="num">2</td><td class="num">1,024</td><td class="num">1</td><td class="num">1,024</td><td>deepseek-chat</td><td class="num">18,432</td><td>result.csv / report.html</td><td class="mono">trace_165502.json</td></tr>
+                    <tr><td class="mono">20261205_165114_ab12cd</td><td class="num">16:51:14</td><td>对比测试组和对照组收入</td><td>测试数据.csv</td><td><span class="badge warn">待审批</span></td><td class="num">—</td><td class="num">0</td><td class="num">—</td><td class="num">0</td><td class="num">—</td><td>deepseek-chat</td><td class="num">6,120</td><td>—</td><td class="mono">trace_165114.json</td></tr>
+                    <tr><td class="mono">20261205_110233_7f0e51</td><td class="num">11:02:33</td><td>统计 测试数据.csv 的行数</td><td>测试数据.csv</td><td><span class="badge ok">成功</span></td><td class="num">4.4</td><td class="num">1</td><td class="num">1</td><td class="num">0</td><td class="num">—</td><td>deepseek-chat</td><td class="num">3,904</td><td>result.csv</td><td class="mono">trace_110233.json</td></tr>
+                    <tr><td class="mono">20261204_221507_3d9a6b</td><td class="num">22:15:07</td><td>计算 orders.csv 的退款率</td><td>orders.csv</td><td><span class="badge">失败</span></td><td class="num">41.8</td><td class="num">3</td><td class="num">—</td><td class="num">0</td><td class="num">—</td><td>deepseek-chat</td><td class="num">27,551</td><td>—</td><td class="mono">trace_221507.json</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <p class="meta" style="margin-top:var(--sp-12)"><span>超过 12 列时表格横向滚动并固定首列(run_id)</span><span>数值列右对齐 + tabular-nums</span></p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- ===== 组件样例:空状态 / 按钮规范 / 弹窗 ===== -->
+<section class="samples">
+  <h2>组件样例</h2>
+  <div class="sample-grid">
+    <div class="empty">
+      <p>还没有会话。问一个问题,或先把 CSV / Excel / JSON 拖进来。</p>
+      <div class="chips">
+        <button type="button" class="chip chip-btn">统计 测试数据.csv 的行数</button>
+        <button type="button" class="chip chip-btn">对比测试组和对照组的收入</button>
+        <button type="button" class="chip chip-btn">用 bizdata_test 统计各渠道支付金额</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><span class="card-title">按钮规范</span></div>
+      <div class="card-body">
+        <div class="chips" style="margin-bottom:var(--sp-12)">
+          <button type="button" class="btn btn-primary">主按钮 32</button>
+          <button type="button" class="btn btn-ghost">次按钮 32</button>
+          <button type="button" class="btn btn-danger">危险 32</button>
+        </div>
+        <div class="chips" style="margin:0">
+          <button type="button" class="btn btn-primary btn-lg">主按钮 36</button>
+          <button type="button" class="btn btn-ghost btn-lg">次按钮 36</button>
+          <button type="button" class="btn btn-ghost btn-lg" disabled>禁用</button>
+        </div>
+        <p class="meta" style="margin-top:var(--sp-12)"><span>字号 13</span><span>hover 只变背景(强调色 6%)</span><span>focus-visible 2px 描边</span></p>
+      </div>
+    </div>
+  </div>
+  <div class="modal-demo" style="margin-top:var(--sp-24)">
+    <div class="modal" role="dialog" aria-label="添加 MySQL 数据库">
+      <h3>添加 MySQL 数据库</h3>
+      <label class="field"><span>名称</span><input type="text" value="bizdata_test" /></label>
+      <div class="field-row">
+        <label class="field"><span>主机</span><input type="text" value="127.0.0.1" /></label>
+        <label class="field port"><span>端口</span><input type="number" value="3306" /></label>
+      </div>
+      <label class="field"><span>库名</span><input type="text" value="bizdata_test" /></label>
+      <label class="field"><span>用户名</span><input type="text" value="agent_ro" /></label>
+      <label class="field"><span>密码</span><input type="password" value="placeholder" /></label>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost">测试连接</button>
+        <button type="button" class="btn btn-primary">保存</button>
+      </div>
+    </div>
+  </div>
+  <p class="meta" style="margin-top:var(--sp-12)"><span>弹窗最大宽 480、圆角 16、遮罩 rgba(0,0,0,.35)</span><span>Toast 固定右上角,宽 320、圆角 12、带 1px 描边与关闭按钮</span></p>
+</section>
+
+<div class="toast" id="toast" role="status">
+  <svg class="ico"><use href="#i-check"/></svg>
+  <span>模型设置已保存到本浏览器</span>
+  <button type="button" class="x" id="toastClose" aria-label="关闭提示"><svg class="ico"><use href="#i-x"/></svg></button>
+</div>
+
+<script>
+/* 原型专用:视图切换 / 侧栏折叠 / 目录高亮 / Toast 关闭。线上实现仍由 app.js 负责。 */
+(function () {
+  var views = Array.prototype.slice.call(document.querySelectorAll(".view"));
+  var switches = Array.prototype.slice.call(document.querySelectorAll("[data-view]"));
+
+  function setView(name) {
+    views.forEach(function (view) {
+      view.classList.toggle("active", view.dataset.view === name);
+    });
+    switches.forEach(function (button) {
+      var current = button.dataset.view === name;
+      if (button.classList.contains("tab")) {
+        button.setAttribute("aria-selected", current ? "true" : "false");
+      } else {
+        button.setAttribute("aria-current", current ? "page" : "false");
+      }
+    });
+  }
+
+  switches.forEach(function (button) {
+    button.addEventListener("click", function () {
+      setView(button.dataset.view);
+    });
+  });
+
+  var side = document.getElementById("side");
+  var collapse = document.getElementById("btnCollapse");
+  collapse.addEventListener("click", function () {
+    var collapsed = side.classList.toggle("collapsed");
+    collapse.setAttribute("aria-expanded", collapsed ? "false" : "true");
+  });
+
+  var headings = Array.prototype.slice.call(document.querySelectorAll(".report-body h2"));
+  var links = Array.prototype.slice.call(document.querySelectorAll(".toc a"));
+  if ("IntersectionObserver" in window && headings.length) {
+    var observer = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (!entry.isIntersecting) return;
+        links.forEach(function (link) {
+          link.setAttribute("aria-current", link.getAttribute("href") === "#" + entry.target.id ? "true" : "false");
+        });
+      });
+    }, { rootMargin: "0px 0px -70% 0px" });
+    headings.forEach(function (heading) { observer.observe(heading); });
+  }
+
+  var toast = document.getElementById("toast");
+  document.getElementById("toastClose").addEventListener("click", function () {
+    toast.remove();
+  });
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && toast.isConnected) toast.remove();
+  });
+})();
+</script>
+</body>
+</html>
