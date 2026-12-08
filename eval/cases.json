@@ -119,7 +119,6 @@
       "question": "分析 ab_data.csv 这个 AB 实验的转化率差异",
       "checks": {
         "summary_contains": [
-          "p 值",
           "置信区间",
           "相对提升"
         ],
@@ -127,11 +126,19 @@
           "converted 异常值",
           "异常值(IQR) 235"
         ],
-        "final_not_empty": true
+        "final_not_empty": true,
+        "summary_contains_any": [
+          "p 值",
+          "p值",
+          "p=",
+          "p ≈",
+          "p≈"
+        ]
       },
       "datasets": [
         "ab_data.csv"
-      ]
+      ],
+      "note": "p 值措辞由 LLM 决定,允许 p 值/p值/p=/p≈ 等写法;置信区间与相对提升仍必须出现"
     },
     {
       "id": "num_gmv",
@@ -250,9 +257,9 @@
         "run_id_changed": true,
         "final_not_empty": true
       },
-      "note": "第二轮必须继承首轮数据集,不重复询问;run_id 必须不同",
+      "note": "第二轮依赖第一轮锁定的 demo_sales.csv;修复前 datasets 误写为 测试数据.csv,导致 run_id 为空",
       "datasets": [
-        "测试数据.csv"
+        "demo_sales.csv"
       ]
     },
     {
